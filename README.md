@@ -1,15 +1,22 @@
-my dotfiles for my VirtualBox running i3 on debian&xorg
+dotfiles for my vbox system running i3 on arch with xorg
 
-startup includes automatically enabling a 1920x1080 res through X11
+DPI values have been manually adjusted to 150+ in certain areas due to scaling issues 
 
-I HAVE included a picom startup, but it has been commented,  since picom runs poorly on my system
+picom is set to xrender instead of glx
 
-wall is stored in ~/Pictures/wall.jpg
+font used is [Fantasque Sans Mono](https://github.com/belluzj/fantasque-sans)
 
-### prereq
-i3 (gaps)<br>
+### prerequisites
+i3<br>
 polybar<br>
-Alacritty<br>
+picom<br>
+kitty<br>
 feh<br>
 rofi<br>
-awesome-fonts
+dunst<br>
+ttf-fantasque-sans-mono (on arch)
+
+### instructions
+- install all dependancies and copy everything in this repository to `~/.config`
+- mark polybar launch script as executable `chmod +x ~/.config/polybar/launch.sh`
+- configure your `~/.xinitrc` or xsessions for a i3 startup (`exec i3`)
