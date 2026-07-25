@@ -1,5 +1,6 @@
 * {
-    font: "Fantasque Sans Mono 15";
+    font: "Fantasque Sans Mono 11";
+    dpi: 105;
     base00: #051c33;
     base01: #122b47;
     base02: #1c3d61;

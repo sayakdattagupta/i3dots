@@ -1,0 +1,14 @@
+[font]
+size = 15.0
+
+[font.normal]
+family = "Fantasque Sans Mono"
+style = "Regular"
+
+[font.bold]
+family = "Fantasque Sans Mono"
+style = "Bold"
+
+[font.italic]
+family = "Fantasque Sans Mono"
+style = "Italic"

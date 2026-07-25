@@ -1,9 +1,11 @@
 set $mod Mod1
 
-font pango:Fantasque Sans Mono 10
+font pango:Fantasque Sans Mono 13
 
+#exec --no-startup-id VBoxClient --display
+#exec --no-startup-id xrdb -merge ~/.Xresources
 exec --no-startup-id dex --autostart --environment i3
-exec_always --no-startup-id feh --bg-fill ~/.config/wall/wall.png
+exec_always --no-startup-id feh --bg-fill ~/.config/walls/wall.png
 exec_always --no-startup-id ~/.config/polybar/launch.sh
 exec --no-startup-id picom --backend xrender
 exec --no-startup-id dunst
@@ -22,7 +24,7 @@ floating_modifier $mod
 
 tiling_drag modifier titlebar
 
-bindsym $mod+Return exec kitty
+bindsym $mod+Return exec alacritty
 
 bindsym $mod+Shift+q kill
 
