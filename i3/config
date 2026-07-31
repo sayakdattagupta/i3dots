@@ -1,6 +1,6 @@
 set $mod Mod1
 
-font pango:Fantasque Sans Mono 13
+font pango:Fantasque Sans Mono 14
 
 #exec --no-startup-id VBoxClient --display
 #exec --no-startup-id xrdb -merge ~/.Xresources
