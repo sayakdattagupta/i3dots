@@ -171,6 +171,11 @@ clock_format=$CLOCK_FORMAT; clock_format_alt=$CLOCK_FORMAT_ALT
 on "$SMART_GAPS" && smart_gaps=on || smart_gaps=off
 root=$ROOT
 
+ansi() { printf '38;2;%d;%d;%d' "0x${1:1:2}" "0x${1:3:2}" "0x${1:5:2}"; }
+ff_accent=$(ansi "$accent"); ff_accent2=$(ansi "$accent2"); ff_fg=$(ansi "$fg"); ff_muted=$(ansi "$muted")
+ff_ok=$(ansi "$ok"); ff_warn=$(ansi "$warn"); ff_urgent=$(ansi "$urgent")
+palette_name=$name
+
 vars=(root scale dpi mod terminal font font_size font_size_rofi
       term_font term_font_size gtk_font gtk_dark nvim_background cursor_size
       bg bg_alt surface overlay fg fg_dim muted accent accent2 on_accent urgent warn ok
@@ -184,7 +189,8 @@ vars=(root scale dpi mod terminal font font_size font_size_rofi
       clock_format clock_format_alt ic_clock_sp ic_rofi_drun ic_rofi_run ic_rofi_window
       dunst_origin dunst_offset_x dunst_offset_y dunst_alpha rofi_alpha term_opacity
       picom_backend vsync shadow shadow_radius shadow_offset shadow_opacity blur inactive_dim fading fade_step
-      picom_animations picom_dim_rule)
+      picom_animations picom_dim_rule
+      ff_accent ff_accent2 ff_fg ff_muted ff_ok ff_warn ff_urgent palette_name)
 while IFS= read -r v; do vars+=("$v"); done < <(grep -o '^ic_[a-z0-9_]*' "$THEME_DIR/icons/$ICONS.sh")
 for v in "${vars[@]}"; do export "TPL_$v=${!v}"; done
 
@@ -207,6 +213,7 @@ render rofi-theme.rasi      rofi/theme.rasi
 render Xresources           x11/Xresources
 render gtk3-settings.ini    gtk-3.0/settings.ini
 render nvim-colors.lua      nvim/colors/palette.lua
+render fastfetch.jsonc      fastfetch/config.jsonc
 render sddm-Main.qml        sddm/Main.qml
 render sddm-theme.conf      sddm/theme.conf
 render sddm-metadata.desktop sddm/metadata.desktop

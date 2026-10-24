@@ -16,7 +16,7 @@ xorg-xrdb<br>
 libnotify<br>
 ttf-jetbrains-mono-nerd (on arch)
 
-optional: xss-lock, dex, nm-applet, pavucontrol, xorg-xsetroot, neovim + xclip, sddm
+optional: xss-lock, dex, nm-applet, pavucontrol, xorg-xsetroot, neovim + xclip, sddm, fastfetch
 
 ### instructions
 - install all dependencies and clone this repository
