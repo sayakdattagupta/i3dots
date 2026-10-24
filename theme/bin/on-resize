@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+pidfile="${XDG_RUNTIME_DIR:-/tmp}/theme-on-resize.pid"
+[[ -f $pidfile ]] && kill "$(cat "$pidfile")" 2>/dev/null
+echo $$ > "$pidfile"
+
+i3-msg -t subscribe -m '[ "output" ]' | while read -r _; do
+    sleep 0.4
+    "$THEME_DIR/bin/wallpaper" restore
+done

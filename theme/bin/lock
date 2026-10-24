@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+bg="000000"
+[[ -f $THEME_DIR/.state ]] && { source "$THEME_DIR/.state"; bg=${bg#\#}; }
+exec i3lock --nofork -e -f -c "$bg" "$@"

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+ROOT="$(dirname "$THEME_DIR")"
+STATE="$THEME_DIR/.state"
+[[ -f $STATE ]] || { echo "run apply.sh first" >&2; exit 1; }
+source "$STATE"
+
+set_wall() {
+    if [[ -f $1 ]]; then
+        feh --no-fehbg --bg-"$mode" "$1"
+    else
+        command -v xsetroot >/dev/null && xsetroot -solid "$bg"
+    fi
+}
+
+case "${1:-restore}" in
+    restore) set_wall "$wall" ;;
+    next)
+        mapfile -t walls < <(find "$ROOT/walls" -maxdepth 1 -type f \
+            \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) | sort)
+        (( ${#walls[@]} )) || exit 1
+        next=${walls[0]}
+        for i in "${!walls[@]}"; do
+            [[ ${walls[$i]} == "$wall" ]] && next=${walls[$(( (i + 1) % ${#walls[@]} ))]}
+        done
+        rel=${next#"$ROOT/"}
+        sed -i "s|^WALLPAPER=.*|WALLPAPER=\"$rel\"|" "$THEME_DIR/theme.conf"
+        "$THEME_DIR/apply.sh" --no-reload >/dev/null && source "$STATE" && set_wall "$wall"
+        notify-send -a theme -t 1500 "Wallpaper" "$(basename "$wall")" ;;
+esac

@@ -1,0 +1,27 @@
+Xft.dpi:       154
+Xft.antialias: true
+Xft.hinting:   true
+Xft.hintstyle: hintslight
+Xft.rgba:      rgb
+Xft.lcdfilter: lcddefault
+Xcursor.size:  38
+
+*.foreground:  #e8e8e8
+*.background:  #000000
+*.cursorColor: #ffffff
+*.color0:  #000000
+*.color1:  #c25b5b
+*.color2:  #9aa89a
+*.color3:  #b8b8b8
+*.color4:  #8c8c8c
+*.color5:  #9e9e9e
+*.color6:  #c8c8c8
+*.color7:  #d4d4d4
+*.color8:  #4a4a4a
+*.color9:  #e07a7a
+*.color10: #c2d1c2
+*.color11: #d6d6d6
+*.color12: #aaaaaa
+*.color13: #bcbcbc
+*.color14: #e0e0e0
+*.color15: #ffffff

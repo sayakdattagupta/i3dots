@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+CONF="$THEME_DIR/theme.conf"
+menu() { rofi -dmenu -i -p "$1" -theme-str 'window { width: 24em; } element-icon { enabled: false; }' "${@:2}"; }
+get()  { sed -n "s/^$1=\"\{0,1\}\([^\" ]*\).*/\1/p" "$CONF"; }
+set_() { sed -i "s|^$1=[^ #]*|$1=$2|" "$CONF"; }
+
+section=$(printf '%s\n' "Palette" "Wallpaper" "Scale" "Animations" "Edit theme.conf" | menu "theme")
+case $section in
+    Palette)
+        cur=$(get PALETTE)
+        list=$(for f in "$THEME_DIR"/palettes/*.palette; do
+            n=$(basename "$f" .palette); [[ $n == "$cur" ]] && echo "$n  (current)" || echo "$n"; done)
+        pick=$(echo "$list" | menu "palette") || exit 0
+        set_ PALETTE "\"${pick%% *}\"" ;;
+    Wallpaper)
+        cur=$(get WALLPAPER)
+        pick=$( { echo "walls  (random)";
+                  find "$THEME_DIR/../walls" -maxdepth 1 -type f -printf 'walls/%f\n' | sort; } \
+                | menu "wallpaper [$cur]") || exit 0
+        set_ WALLPAPER "\"${pick%% *}\"" ;;
+    Scale)
+        pick=$(printf '%s\n' 1.25 1.5 1.75 2.0 | menu "scale [$(get SCALE)]") || exit 0
+        set_ SCALE "$pick" ;;
+    Animations)
+        pick=$(printf '%s\n' fade off appear slide fly | menu "animations [$(get ANIMATIONS)]") || exit 0
+        set_ ANIMATIONS "\"$pick\"" ;;
+    "Edit theme.conf")
+        exec ${TERMINAL:-alacritty} -e "${EDITOR:-nano}" "$CONF" ;;
+    *) exit 0 ;;
+esac
+exec "$THEME_DIR/apply.sh"

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+icons=text; [[ -f $THEME_DIR/.state ]] && source "$THEME_DIR/.state"
+source "$THEME_DIR/icons/$icons.sh"
+
+menu() { rofi -dmenu -i -p "$1" -theme-str 'window { width: 18em; } listview { lines: 5; } element-icon { enabled: false; }'; }
+
+lock="$ic_lock  Lock"; logout="$ic_logout  Log out"; suspend="$ic_suspend  Suspend"
+reboot="$ic_reboot  Reboot"; shutdown="$ic_power  Shut down"
+choice=$(printf '%s\n' "$lock" "$logout" "$suspend" "$reboot" "$shutdown" | menu "${ic_power:-power}")
+[[ -n $choice ]] || exit 0
+
+confirm() { [[ $(printf 'No\nYes\n' | menu "${choice#* }?") == Yes ]]; }
+case $choice in
+    "$lock")     "$THEME_DIR/bin/lock" ;;
+    "$logout")   confirm && i3-msg exit ;;
+    "$suspend")  confirm && systemctl suspend ;;
+    "$reboot")   confirm && systemctl reboot ;;
+    "$shutdown") confirm && systemctl poweroff ;;
+esac

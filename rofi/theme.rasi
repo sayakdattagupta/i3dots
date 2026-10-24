@@ -1,0 +1,136 @@
+* {
+    bg:        #000000;
+    bg-alt:    #000000;
+    surface:   #141414;
+    fg:        #e8e8e8;
+    fg-dim:    #a0a0a0;
+    muted:     #5c5c5c;
+    accent:    #ffffff;
+    accent2:   #bdbdbd;
+    on-accent: #000000;
+    urgent:    #ff3b3b;
+
+    background-color: transparent;
+    text-color:       @fg;
+    spacing:          0;
+    margin:           0;
+    padding:          0;
+}
+
+window {
+    location:         center;
+    anchor:           center;
+    width:            32em;
+    background-color: @bg;
+    border:           6px;
+    border-color:     @accent;
+    border-radius:    0px;
+}
+
+mainbox {
+    padding:  1.1em;
+    spacing:  0.8em;
+    children: [ inputbar, message, listview, mode-switcher ];
+}
+
+inputbar {
+    background-color: @bg-alt;
+    border-radius:    0px;
+    padding:          0.55em 0.8em;
+    spacing:          0.6em;
+    children:         [ prompt, entry ];
+}
+
+prompt {
+    text-color: @accent;
+}
+
+entry {
+    placeholder:       "Search…";
+    placeholder-color: @muted;
+    cursor:            text;
+}
+
+case-indicator {
+    text-color: @urgent;
+}
+
+message {
+    background-color: @bg-alt;
+    border-radius:    0px;
+    padding:          0.5em 0.8em;
+}
+
+textbox {
+    text-color: @fg-dim;
+}
+
+listview {
+    lines:        8;
+    columns:      1;
+    fixed-height: true;
+    dynamic:      true;
+    cycle:        true;
+    scrollbar:    false;
+    spacing:      0.25em;
+}
+
+element {
+    padding:       0.5em 0.8em;
+    spacing:       0.8em;
+    border-radius: 0px;
+    children:      [ element-icon, element-text ];
+}
+
+element-icon {
+    size:             1.4em;
+    vertical-align:   0.5;
+    background-color: inherit;
+    text-color:       inherit;
+}
+
+element-text {
+    vertical-align:   0.5;
+    background-color: inherit;
+    text-color:       inherit;
+    highlight:        bold #bdbdbd;
+}
+
+element normal normal,
+element alternate normal {
+    background-color: transparent;
+    text-color:       @fg;
+}
+
+element selected normal,
+element selected active {
+    background-color: @accent;
+    text-color:       @on-accent;
+}
+
+element normal active,
+element alternate active {
+    text-color: @accent2;
+}
+
+element normal urgent,
+element alternate urgent,
+element selected urgent {
+    text-color: @urgent;
+}
+
+mode-switcher {
+    spacing: 0.5em;
+}
+
+button {
+    padding:          0.4em;
+    border-radius:    0px;
+    background-color: @bg-alt;
+    text-color:       @muted;
+}
+
+button selected {
+    background-color: @surface;
+    text-color:       @accent;
+}

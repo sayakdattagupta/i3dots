@@ -1,0 +1,82 @@
+[general]
+live_config_reload = true
+
+[env]
+TERM = "xterm-256color"
+
+[window]
+padding = { x = 14, y = 12 }
+dynamic_padding = true
+opacity = {{term_opacity}}
+decorations = "Full"
+
+[scrolling]
+history = 20000
+
+[font]
+size = {{term_font_size}}
+
+[font.normal]
+family = "{{term_font}}"
+style = "Regular"
+
+[font.bold]
+family = "{{term_font}}"
+style = "Bold"
+
+[font.italic]
+family = "{{term_font}}"
+style = "Italic"
+
+[cursor]
+style = { shape = "Beam", blinking = "On" }
+blink_interval = 600
+unfocused_hollow = true
+
+[selection]
+save_to_clipboard = true
+
+[colors.primary]
+background = "{{bg}}"
+foreground = "{{fg}}"
+
+[colors.cursor]
+text = "{{bg}}"
+cursor = "{{accent}}"
+
+[colors.selection]
+text = "CellForeground"
+background = "{{surface}}"
+
+[colors.search.matches]
+foreground = "{{bg}}"
+background = "{{warn}}"
+
+[colors.search.focused_match]
+foreground = "{{bg}}"
+background = "{{accent}}"
+
+[colors.normal]
+black   = "{{color0}}"
+red     = "{{color1}}"
+green   = "{{color2}}"
+yellow  = "{{color3}}"
+blue    = "{{color4}}"
+magenta = "{{color5}}"
+cyan    = "{{color6}}"
+white   = "{{color7}}"
+
+[colors.bright]
+black   = "{{color8}}"
+red     = "{{color9}}"
+green   = "{{color10}}"
+yellow  = "{{color11}}"
+blue    = "{{color12}}"
+magenta = "{{color13}}"
+cyan    = "{{color14}}"
+white   = "{{color15}}"
+
+[[keyboard.bindings]]
+key = "Return"
+mods = "Shift"
+chars = "\u001B\r"

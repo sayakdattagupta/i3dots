@@ -1,31 +1,74 @@
 [global]
-    font = Fantasque Sans Mono 14
-    
+    scale = 1.6
+    monitor = 0
+    follow = mouse
+
     origin = top-right
-    offset = 15x50       
-    
-    width = 300
-    height = 120
-    notification_limit = 4
-    
+    offset = 12x45
+    width = (240, 360)
+    height = (0, 160)
+    notification_limit = 5
+    gap_size = 6
+
+    padding = 12
+    horizontal_padding = 14
+    text_icon_padding = 12
+    frame_width = 4
+    corner_radius = 0
+    separator_height = 4
+    separator_color = frame
+    sort = yes
+    idle_threshold = 120
+
+    font = JetBrainsMono Nerd Font 12.5
+    markup = full
+    format = "<b>%s</b>\n%b"
+    alignment = left
+    vertical_alignment = center
+    ellipsize = middle
+    word_wrap = yes
+    show_age_threshold = 60
+    stack_duplicates = true
+    hide_duplicate_count = false
+    show_indicators = yes
+
+    icon_position = left
+    min_icon_size = 32
+    max_icon_size = 48
+    enable_recursive_icon_lookup = true
+    icon_theme = Adwaita
+
     progress_bar = true
     progress_bar_height = 8
-    progress_bar_frame_width = 1
+    progress_bar_frame_width = 0
+    progress_bar_min_width = 150
+    progress_bar_max_width = 340
+    progress_bar_corner_radius = 0
+
+    history_length = 30
+    dmenu = rofi -dmenu -p dunst
+    browser = xdg-open
+    mouse_left_click = close_current
+    mouse_middle_click = do_action, close_current
+    mouse_right_click = close_all
 
 [urgency_low]
-    background = "#051c33"
-    foreground = "#8fa0b3"
-    frame_color = "#122b47"
-    timeout = 5
+    background = "#000000"
+    foreground = "#a0a0a0"
+    frame_color = "#2e2e2e"
+    highlight = "#5c5c5c"
+    timeout = 4
 
 [urgency_normal]
-    background = "#051c33"
-    foreground = "#f8f9fa"
-    frame_color = "#00f3ff"
-    timeout = 10
+    background = "#000000"
+    foreground = "#e8e8e8"
+    frame_color = "#ffffff"
+    highlight = "#ffffff"
+    timeout = 8
 
 [urgency_critical]
-    background = "#051c33"
-    foreground = "#ffffff"
-    frame_color = "#ff5500"
+    background = "#000000"
+    foreground = "#e8e8e8"
+    frame_color = "#ff3b3b"
+    highlight = "#ff3b3b"
     timeout = 0

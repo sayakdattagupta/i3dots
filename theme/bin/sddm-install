@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+SRC="$ROOT/sddm"
+DEST=/usr/share/sddm/themes/palette
+
+[[ -f $SRC/Main.qml ]] || { echo "sddm-install: $SRC not rendered yet, run theme/apply.sh first" >&2; exit 1; }
+
+if [[ ${1:-} == --test ]]; then
+    exec sddm-greeter-qt6 --test-mode --theme "$SRC"
+fi
+
+sudo install -d "$DEST"
+sudo install -m644 "$SRC"/* "$DEST/"
+printf '[Theme]\nCurrent=palette\n' | sudo install -Dm644 /dev/stdin /etc/sddm.conf.d/10-theme.conf
+echo "Login screen installed to $DEST (shown at next login)."

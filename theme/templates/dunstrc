@@ -1,0 +1,74 @@
+[global]
+    scale = {{scale}}
+    monitor = 0
+    follow = mouse
+
+    origin = {{dunst_origin}}
+    offset = {{dunst_offset_x}}x{{dunst_offset_y}}
+    width = (240, 360)
+    height = (0, 160)
+    notification_limit = 5
+    gap_size = 6
+
+    padding = 12
+    horizontal_padding = 14
+    text_icon_padding = 12
+    frame_width = {{border}}
+    corner_radius = {{radius}}
+    separator_height = {{border}}
+    separator_color = frame
+    sort = yes
+    idle_threshold = 120
+
+    font = {{font}} {{font_size}}
+    markup = full
+    format = "<b>%s</b>\n%b"
+    alignment = left
+    vertical_alignment = center
+    ellipsize = middle
+    word_wrap = yes
+    show_age_threshold = 60
+    stack_duplicates = true
+    hide_duplicate_count = false
+    show_indicators = yes
+
+    icon_position = left
+    min_icon_size = 32
+    max_icon_size = 48
+    enable_recursive_icon_lookup = true
+    icon_theme = Adwaita
+
+    progress_bar = true
+    progress_bar_height = 8
+    progress_bar_frame_width = 0
+    progress_bar_min_width = 150
+    progress_bar_max_width = 340
+    progress_bar_corner_radius = 0
+
+    history_length = 30
+    dmenu = rofi -dmenu -p dunst
+    browser = xdg-open
+    mouse_left_click = close_current
+    mouse_middle_click = do_action, close_current
+    mouse_right_click = close_all
+
+[urgency_low]
+    background = "{{bg_alt}}{{dunst_alpha}}"
+    foreground = "{{fg_dim}}"
+    frame_color = "{{overlay}}"
+    highlight = "{{muted}}"
+    timeout = 4
+
+[urgency_normal]
+    background = "{{bg_alt}}{{dunst_alpha}}"
+    foreground = "{{fg}}"
+    frame_color = "{{accent}}"
+    highlight = "{{accent}}"
+    timeout = 8
+
+[urgency_critical]
+    background = "{{bg_alt}}{{dunst_alpha}}"
+    foreground = "{{fg}}"
+    frame_color = "{{urgent}}"
+    highlight = "{{urgent}}"
+    timeout = 0

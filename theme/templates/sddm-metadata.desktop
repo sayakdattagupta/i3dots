@@ -1,0 +1,10 @@
+[SddmGreeterTheme]
+Name=Palette
+Description=Flat login screen rendered from theme/theme.conf
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=palette
+Theme-API=2.0
+QtVersion=6

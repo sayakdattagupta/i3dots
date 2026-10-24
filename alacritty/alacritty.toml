@@ -1,14 +1,82 @@
+[general]
+live_config_reload = true
+
+[env]
+TERM = "xterm-256color"
+
+[window]
+padding = { x = 14, y = 12 }
+dynamic_padding = true
+opacity = 1.0
+decorations = "Full"
+
+[scrolling]
+history = 20000
+
 [font]
-size = 16.0
+size = 13
 
 [font.normal]
-family = "Fantasque Sans Mono"
+family = "JetBrainsMono Nerd Font"
 style = "Regular"
 
 [font.bold]
-family = "Fantasque Sans Mono"
+family = "JetBrainsMono Nerd Font"
 style = "Bold"
 
 [font.italic]
-family = "Fantasque Sans Mono"
+family = "JetBrainsMono Nerd Font"
 style = "Italic"
+
+[cursor]
+style = { shape = "Beam", blinking = "On" }
+blink_interval = 600
+unfocused_hollow = true
+
+[selection]
+save_to_clipboard = true
+
+[colors.primary]
+background = "#000000"
+foreground = "#e8e8e8"
+
+[colors.cursor]
+text = "#000000"
+cursor = "#ffffff"
+
+[colors.selection]
+text = "CellForeground"
+background = "#141414"
+
+[colors.search.matches]
+foreground = "#000000"
+background = "#d0d0d0"
+
+[colors.search.focused_match]
+foreground = "#000000"
+background = "#ffffff"
+
+[colors.normal]
+black   = "#000000"
+red     = "#c25b5b"
+green   = "#9aa89a"
+yellow  = "#b8b8b8"
+blue    = "#8c8c8c"
+magenta = "#9e9e9e"
+cyan    = "#c8c8c8"
+white   = "#d4d4d4"
+
+[colors.bright]
+black   = "#4a4a4a"
+red     = "#e07a7a"
+green   = "#c2d1c2"
+yellow  = "#d6d6d6"
+blue    = "#aaaaaa"
+magenta = "#bcbcbc"
+cyan    = "#e0e0e0"
+white   = "#ffffff"
+
+[[keyboard.bindings]]
+key = "Return"
+mods = "Shift"
+chars = "\u001B\r"

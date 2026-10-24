@@ -1,41 +1,72 @@
 set $mod Mod1
+set $term alacritty
+set $theme /home/sdg/.config/theme
 
-font pango:Fantasque Sans Mono 14
+font pango:JetBrainsMono Nerd Font 12.5
 
-#exec --no-startup-id VBoxClient --display
-#exec --no-startup-id xrdb -merge ~/.Xresources
-exec --no-startup-id dex --autostart --environment i3
-exec_always --no-startup-id feh --bg-fill ~/.config/walls/wall.png
-exec_always --no-startup-id ~/.config/polybar/launch.sh
-exec --no-startup-id picom --backend xrender
-exec --no-startup-id dunst
+set $bg        #000000
+set $bg_alt    #000000
+set $fg        #e8e8e8
+set $fg_dim    #a0a0a0
+set $muted     #5c5c5c
+set $overlay   #2e2e2e
+set $accent    #ffffff
+set $accent2   #bdbdbd
+set $on_accent #000000
+set $urgent    #ff3b3b
 
-exec --no-startup-id xss-lock --transfer-sleep-lock -- i3lock --nofork
+client.focused          $accent   $accent   $on_accent  $accent2   $accent
+client.focused_inactive $overlay  $bg_alt   $fg_dim     $overlay   $overlay
+client.unfocused        $overlay  $bg_alt   $muted      $overlay   $overlay
+client.urgent           $urgent   $urgent   $on_accent  $urgent    $urgent
+client.placeholder      $bg_alt   $bg       $fg_dim     $bg        $bg
+client.background       $bg
 
-exec --no-startup-id nm-applet
+default_border pixel 6
+default_floating_border pixel 6
+hide_edge_borders none
+for_window [all] border pixel 6
+for_window [class=".*"] title_format " %title"
 
-set $refresh_i3status killall -SIGUSR1 i3status
-bindsym XF86AudioRaiseVolume exec --no-startup-id pactl set-sink-volume @DEFAULT_SINK@ +10% && $refresh_i3status
-bindsym XF86AudioLowerVolume exec --no-startup-id pactl set-sink-volume @DEFAULT_SINK@ -10% && $refresh_i3status
-bindsym XF86AudioMute exec --no-startup-id pactl set-sink-mute @DEFAULT_SINK@ toggle && $refresh_i3status
-bindsym XF86AudioMicMute exec --no-startup-id pactl set-source-mute @DEFAULT_SOURCE@ toggle && $refresh_i3status
+gaps inner 10
+gaps outer 0
+smart_gaps off
+
+floating_maximum_size 1760 x 1216
+
+exec --no-startup-id xrdb -merge /home/sdg/.config/x11/Xresources
+exec --no-startup-id VBoxClient --vmsvga
+exec --no-startup-id VBoxClient --clipboard
+exec --no-startup-id sh -c 'command -v dex >/dev/null && dex --autostart --environment i3'
+exec --no-startup-id sh -c 'command -v xss-lock >/dev/null && xss-lock --transfer-sleep-lock -- $theme/bin/lock'
+exec --no-startup-id sh -c 'command -v nm-applet >/dev/null && nm-applet'
+exec --no-startup-id dunst -conf /home/sdg/.config/dunst/dunstrc
+exec_always --no-startup-id $theme/bin/wallpaper restore
+exec_always --no-startup-id /home/sdg/.config/polybar/launch.sh
+exec_always --no-startup-id $theme/bin/on-resize
+
+bindsym $mod+Return exec $term
+bindsym $mod+d exec --no-startup-id rofi -show drun
+bindsym $mod+Tab exec --no-startup-id rofi -show window
+bindsym $mod+Shift+t exec --no-startup-id $theme/bin/theme-menu
+bindsym $mod+Shift+w exec --no-startup-id $theme/bin/wallpaper next
+bindsym $mod+Shift+x exec --no-startup-id $theme/bin/lock
+bindsym $mod+Escape exec --no-startup-id $theme/bin/powermenu
+
+bindsym $mod+Shift+m exec --no-startup-id dunstctl close-all
+bindsym $mod+grave exec --no-startup-id dunstctl history-pop
+
+bindsym XF86AudioRaiseVolume exec --no-startup-id pactl set-sink-volume @DEFAULT_SINK@ +5%
+bindsym XF86AudioLowerVolume exec --no-startup-id pactl set-sink-volume @DEFAULT_SINK@ -5%
+bindsym XF86AudioMute exec --no-startup-id pactl set-sink-mute @DEFAULT_SINK@ toggle
+bindsym XF86AudioMicMute exec --no-startup-id pactl set-source-mute @DEFAULT_SOURCE@ toggle
 
 floating_modifier $mod
-
 tiling_drag modifier titlebar
-
-bindsym $mod+Return exec alacritty
 
 bindsym $mod+Shift+q kill
 
-bindsym $mod+d exec exec rofi -show drun -dpi 150
-
 bindsym $mod+j focus left
-for_window [window_role="GtkFileChooserDialog"] floating enable
-for_window [window_role="pop-up"] floating enable
-for_window [window_role="task_dialog"] floating enable
-
-floating_maximum_size 1000 x 800
 bindsym $mod+k focus down
 bindsym $mod+l focus up
 bindsym $mod+semicolon focus right
@@ -56,9 +87,7 @@ bindsym $mod+Shift+Up move up
 bindsym $mod+Shift+Right move right
 
 bindsym $mod+h split h
-
 bindsym $mod+v split v
-
 bindsym $mod+f fullscreen toggle
 
 bindsym $mod+s layout stacking
@@ -66,10 +95,19 @@ bindsym $mod+w layout tabbed
 bindsym $mod+e layout toggle split
 
 bindsym $mod+Shift+space floating toggle
-
 bindsym $mod+space focus mode_toggle
-
 bindsym $mod+a focus parent
+
+bindsym $mod+Shift+minus move scratchpad
+bindsym $mod+minus scratchpad show
+
+bindsym $mod+Shift+g gaps inner current toggle 10; gaps outer current toggle 0
+
+for_window [window_role="pop-up"] floating enable
+for_window [window_role="task_dialog"] floating enable
+for_window [window_role="GtkFileChooserDialog"] floating enable, resize set 1152 px 768 px, move position center
+for_window [window_type="dialog"] floating enable, resize set 1152 px 768 px, move position center
+for_window [class="Pavucontrol"] floating enable, move position center
 
 set $ws1 "1"
 set $ws2 "2"
@@ -106,31 +144,21 @@ bindsym $mod+Shift+0 move container to workspace number $ws10
 
 bindsym $mod+Shift+c reload
 bindsym $mod+Shift+r restart
-bindsym $mod+Shift+e exec "i3-nagbar -t warning -m 'You pressed the exit shortcut. Do you really want to exit i3? This will end your X session.' -B 'Yes, exit i3' 'i3-msg exit'"
+bindsym $mod+Shift+e exec --no-startup-id $theme/bin/powermenu
 
 mode "resize" {
-        bindsym j resize shrink width 10 px or 10 ppt
-        bindsym k resize grow height 10 px or 10 ppt
-        bindsym l resize shrink height 10 px or 10 ppt
-        bindsym semicolon resize grow width 10 px or 10 ppt
+        bindsym j resize shrink width 10 px or 5 ppt
+        bindsym k resize grow height 10 px or 5 ppt
+        bindsym l resize shrink height 10 px or 5 ppt
+        bindsym semicolon resize grow width 10 px or 5 ppt
 
-        bindsym Left resize shrink width 10 px or 10 ppt
-        bindsym Down resize grow height 10 px or 10 ppt
-        bindsym Up resize shrink height 10 px or 10 ppt
-        bindsym Right resize grow width 10 px or 10 ppt
+        bindsym Left resize shrink width 10 px or 5 ppt
+        bindsym Down resize grow height 10 px or 5 ppt
+        bindsym Up resize shrink height 10 px or 5 ppt
+        bindsym Right resize grow width 10 px or 5 ppt
 
         bindsym Return mode "default"
         bindsym Escape mode "default"
         bindsym $mod+r mode "default"
 }
-
 bindsym $mod+r mode "resize"
-
-gaps inner 10
-gaps outer 4
-
-for_window [window_role="GtkFileChooserDialog"] floating enable, resize set 800 px 600 px, move position center
-for_window [window_type="dialog"] floating enable, resize set 800 px 600 px, move position center
-
-default_border none
-default_floating_border normal
