@@ -20,7 +20,19 @@ case $section in
                 | menu "wallpaper [$cur]") || exit 0
         set_ WALLPAPER "\"${pick%% *}\"" ;;
     Scale)
-        pick=$(printf '%s\n' 1.25 1.5 1.75 2.0 | menu "scale [$(get SCALE)]") || exit 0
+        cur=$(get SCALE)
+        # the presets plus whatever is set now, in order
+        list=$( { printf '%s\n' 1.25 1.5 1.75 2 "$cur"; } | sort -g | awk -v c="$cur" '!seen[$1 + 0]++ { print ($1 + 0 == c + 0) ? $1 "  (current)" : $1 }')
+        pick=$(printf '%s\nType a number…\n' "$list" | menu "scale [$cur]") || exit 0
+        if [[ $pick == Type* ]]; then
+            pick=$(rofi -dmenu -no-click-to-exit -p "scale" -filter "$cur" -mesg "0.75 to 3, for example 1.6" </dev/null \
+                -theme-str 'window { width: 24em; } listview { enabled: false; } entry { placeholder: ""; }') || exit 0
+        fi
+        pick=${pick%% *}; pick=${pick//,/.}
+        if ! [[ $pick =~ ^[0-9](\.[0-9]{1,2})?$ ]] || ! awk -v v="$pick" 'BEGIN { exit !(v >= 0.75 && v <= 3) }'; then
+            notify-send -a theme "Scale" "Use a number from 0.75 to 3, like 1.6"; exit 1
+        fi
+        [[ $pick != "$cur" ]] || exit 0
         set_ SCALE "$pick" ;;
     Animations)
         pick=$(printf '%s\n' fade off appear slide fly | menu "animations [$(get ANIMATIONS)]") || exit 0

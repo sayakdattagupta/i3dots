@@ -1,4 +1,4 @@
-dotfiles for my laptop running i3 on arch with xorg. everything (colours, fonts, gaps, scaling, wallpaper) is set from one file, `theme/theme.conf`, and `theme/apply.sh` generates the configs for every app from the templates in `theme/templates`. to use it in a virtualbox vm set `VBOX_RESIZE="vmsvga"` and `VBOX_CLIPBOARD="on"` in theme.conf.
+dotfiles for my laptop running i3 on arch with xorg. everything (colours, fonts, gaps, scaling, wallpaper) is set from one file, `theme/theme.conf`, and `theme/apply.sh` generates the configs for every app from the templates in `theme/templates`. the configs in the other folders (`i3/`, `polybar/` and so on) are only an example of the output, `install.sh` does not use them. to use it in a virtualbox vm set `VBOX_RESIZE="vmsvga"` and `VBOX_CLIPBOARD="on"` in theme.conf.
 
 font used is [JetBrains Mono Nerd Font](https://github.com/ryanoasis/nerd-fonts) (falls back to [Fantasque Sans Mono](https://github.com/belluzj/fantasque-sans) if it isn't installed)
 
@@ -17,17 +17,19 @@ brightnessctl<br>
 libnotify<br>
 ttf-jetbrains-mono-nerd (on arch)
 
-optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), xss-lock, dex, nm-applet, pavucontrol, xorg-xsetroot, neovim + xclip, sddm, fastfetch
+optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), redshift (night light), xorg-xset + xss-lock (sleep settings), xorg-xinput (touchpad and mouse speed in the menu), libpulse (volume keys), dex, nm-applet, pavucontrol, xorg-xsetroot, neovim + xclip, sddm, fastfetch
 
 ### instructions
 - install all dependencies and clone this repository
 - run `./install.sh` (backs up your existing configs to `~/.config/theme-backup-<date>` first)
 - configure your `~/.xinitrc` or xsessions for a i3 startup (`exec i3`) and log back in
+- one time extras, each asks for your sudo password: `sddm-install` (login screen), `touchpad-install` (tap to click and touchpad speed), `charge-limit-install` (battery charge limit) and `laptop-power-install` (power presets), all in `~/.config/theme/bin`
+- running `./install.sh` again updates everything but keeps your installed `theme.conf`. use `./install.sh --fresh` to replace that with the one from the repository too
 
 ### theming
 - `alt+shift+t` opens a menu to change the palette, wallpaper, scale, animations and laptop settings
 - or edit `~/.config/theme/theme.conf` and run `~/.config/theme/apply.sh`
-- `FONT_SIZE` sets one text size for everything, including gtk apps and firefox (restart firefox to see it)
+- `FONT_SIZE` sets one text size for everything, including gtk apps and firefox (restart firefox to see it). the terminal has its own, `TERM_FONT_SIZE`
 - palettes are in `theme/palettes`, copy one and change the colours to make your own
 - `alt+shift+w` cycles through the wallpapers in `walls/`
 - the login screen can be themed with `~/.config/theme/bin/sddm-install` (needs sudo)
@@ -38,9 +40,15 @@ optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), xss-lock, d
 - click the bluetooth symbol to connect, pair or forget devices, connected ones show their battery if they report it
 
 ### laptop menu
-- click the battery, press `alt+shift+p` or the armoury crate key: power preset, refresh rate, night light, keyboard light and charge limit
+- click the battery, press `alt+shift+p` or the armoury crate key: power preset, refresh rate, brightness, night light, keyboard light, touchpad and mouse speed, sleep and lid, and charge limit
 - `alt+shift+n` opens the night light directly, its warmth slider previews live and also sets how warm auto gets, `NIGHT_START` and `NIGHT_END` in theme.conf set the hours for auto
-- needs `redshift` for the night light
+
+### sleep and lid
+- in the laptop menu. screen off, sleep and what shutting the lid does are set separately for plugged in and on battery
+- `lid opened` sets if you need your password after shutting the lid, `lock on` covers every other case
+- `keep awake` stops the screen turning off and the idle sleep until you turn it off or restart
+- playing sound holds off the idle sleep, and shutting the lid does nothing while an external screen is connected
+- settings are in `~/.config/laptop-sleep.conf`. if something is off, look at `$XDG_RUNTIME_DIR/sleep-settings.log`
 
 ### power presets (asus laptops)
 - run `~/.config/theme/bin/laptop-power-install` once (needs sudo). it replaces `power-profiles-daemon`, which would overwrite the settings
@@ -55,12 +63,20 @@ optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), xss-lock, d
 - click the battery in the bar and pick charge limit to change it, turn it off, or charge to 100% once
 - or set `CHARGE_LIMIT` in theme.conf (`20` to `100`, or `off`) and run `apply.sh`
 
+### touchpad and mouse
+- `~/.config/theme/bin/touchpad-install` turns on tap to click and sets the speed to `TOUCHPAD_SPEED` from theme.conf
+- with `xorg-xinput` installed, touchpad and mouse speed can be changed live in the laptop menu. they are saved in theme.conf (`TOUCHPAD_SPEED`, `MOUSE_SPEED`, `-1` to `1`) and set again at login
+
 ### keybinds
 mod is alt, the rest are the i3 defaults plus:<br>
 `mod+d` app launcher<br>
 `mod+tab` window switcher<br>
 `mod+escape` power menu<br>
 `mod+shift+x` lock<br>
+`mod+shift+t` theme menu<br>
+`mod+shift+w` next wallpaper<br>
+`mod+shift+p` laptop menu<br>
+`mod+shift+n` night light<br>
 `mod+shift+g` toggle gaps<br>
 `mod+minus` scratchpad<br>
 `mod+grave` last notification

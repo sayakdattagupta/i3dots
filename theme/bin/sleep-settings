@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# usage: sleep-settings [menu [rofi args] | label | start]
+#   start  runs the helper that turns the screen off, sleeps and reacts to the lid
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+CONF="$HOME/.config/laptop-sleep.conf"
+RUN="${XDG_RUNTIME_DIR:-/tmp}"
+PIDFILE="$RUN/sleep-settings.pid"
+AWAKE="$RUN/sleep-settings.awake"      # exists while "keep awake" is on, gone after a reboot
+LOCK_ONCE="$RUN/sleep-settings.lock"   # tells bin/lock what to do with the next lock request
+LOG="$RUN/sleep-settings.log"
+MINUTE=60
+
+# minutes, 0 = never. ac_ = plugged in, bat_ = on battery
+load() {
+    local key value
+    ac_screen=10 ac_sleep=0 ac_lid=sleep bat_screen=5 bat_sleep=15 bat_lid=sleep lid_open=lock lock=screen
+    [[ -f $CONF ]] || return 0
+    while IFS='=' read -r key value; do
+        case $key in
+            ac_screen|ac_sleep|bat_screen|bat_sleep) [[ $value =~ ^[0-9]{1,3}$ ]] && printf -v "$key" %d "$(( 10#$value ))" ;;
+            ac_lid|bat_lid) [[ $value =~ ^(sleep|screen|nothing)$ ]] && printf -v "$key" %s "$value" ;;
+            lid_open)       [[ $value =~ ^(lock|resume)$ ]] && lid_open=$value ;;
+            lock)           [[ $value =~ ^(screen|sleep|never)$ ]] && lock=$value ;;
+        esac
+    done < "$CONF"
+}
+
+# ---------------------------------------------------------------- helper
+note() { printf '%(%F %T)T %s\n' -1 "$1" >> "$LOG"; }
+on_ac() {
+    local f type online
+    for f in /sys/class/power_supply/*/type; do
+        read -r type < "$f" 2>/dev/null; [[ $type == Mains ]] || continue
+        read -r online < "${f%type}online" 2>/dev/null; [[ $online == 1 ]] && return 0
+    done
+    return 1
+}
+login1() { busctl get-property org.freedesktop.login1 "$@" 2>/dev/null; }
+# /proc/acpi/button/lid can stay on "open" (seen on the FA401EA), logind follows the switch itself
+lid_closed() { [[ $(login1 /org/freedesktop/login1 org.freedesktop.login1.Manager LidClosed) == "b true" ]]; }
+external_screen() { xrandr --query | grep ' connected' | grep -qv '^eDP'; }
+
+use_settings() { # picks the values for the current power source and sets the X timers
+    load
+    if [[ $source == ac ]]; then screen=$ac_screen sleep_after=$ac_sleep lid=$ac_lid
+    else screen=$bat_screen sleep_after=$bat_sleep lid=$bat_lid; fi
+    [[ -e $AWAKE ]] && screen=0 sleep_after=0
+    # X counts the idle time: once this timer runs out, xss-lock marks the session as idle
+    timer=$screen
+    (( sleep_after > 0 && (timer == 0 || sleep_after < timer) )) && timer=$sleep_after
+    xset s noblank
+    xset s $(( timer * MINUTE )) 0
+    if (( screen > 0 )); then xset +dpms; xset dpms $(( screen * MINUTE )) $(( screen * MINUTE )) $(( screen * MINUTE ))
+    else xset dpms 0 0 0; xset -dpms; fi
+}
+go_to_sleep() { awake_since=$EPOCHSECONDS; note "sleep: $1"; systemctl suspend 2>> "$LOG"; }
+
+lid_shut() {
+    if external_screen; then note "lid shut, external screen in use"; return; fi
+    note "lid shut: $lid"
+    case $lid in
+        sleep)
+            [[ $lid_open == lock ]] && echo yes > "$LOCK_ONCE" || echo no > "$LOCK_ONCE"
+            go_to_sleep "lid shut" ;;
+        screen|nothing)
+            if [[ $lid_open == lock ]]; then echo yes > "$LOCK_ONCE"; loginctl lock-session; fi
+            [[ $lid == screen ]] && { sleep 0.5; xset +dpms; xset dpms force off; } ;;
+    esac
+}
+lid_opened() {
+    note "lid opened"
+    xset dpms force on; xset s reset
+    awake_since=$EPOCHSECONDS
+    rm -f "$LOCK_ONCE"
+    use_settings
+}
+check_idle() {
+    local hint since
+    (( sleep_after > 0 )) || return
+    # sound counts as activity, so music and films are not cut off
+    if pactl list short sinks 2>/dev/null | grep -q RUNNING; then awake_since=$EPOCHSECONDS; return; fi
+    { read -r _ hint; read -r _ since; } < <(login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session IdleHint IdleSinceHint)
+    [[ $hint == true && $since =~ ^[0-9]+$ ]] || return
+    since=$(( since / 1000000 - timer * MINUTE ))   # when you last touched anything
+    # after waking up nothing has been touched yet, so also count from then
+    (( since > awake_since )) || since=$awake_since
+    (( EPOCHSECONDS - since >= sleep_after * MINUTE )) && go_to_sleep "idle"
+}
+helper() {
+    local source=bat now_source lid_was=open last=$EPOCHSECONDS awake_since=$EPOCHSECONDS idle_check=0 events="" watcher="" rc
+    local screen sleep_after lid timer
+    echo $$ > "$PIDFILE"; rm -f "$LOCK_ONCE"
+    trap use_settings HUP
+    trap 'kill "$watcher" 2>/dev/null; [[ $(cat "$PIDFILE" 2>/dev/null) == $$ ]] && rm -f "$PIDFILE"' EXIT
+    trap exit TERM INT
+    : > "$LOG"; note "started"
+    on_ac && source=ac
+    lid_closed && lid_was=closed
+    use_settings
+    while :; do
+        # logind speaks up when the lid moves or the laptop wakes; look around every 5 seconds anyway
+        if [[ -z $events ]]; then
+            exec {events}< <(exec gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1 2>/dev/null)
+            watcher=$!
+        fi
+        read -r -t 5 -u "$events"; rc=$?
+        if (( rc > 0 && rc <= 128 )); then exec {events}<&-; events=""; sleep 2; fi   # the watcher ended, start a new one
+        # a jump in time means the laptop slept
+        (( EPOCHSECONDS - last > 15 )) && { awake_since=$EPOCHSECONDS; rm -f "$LOCK_ONCE"; }
+        last=$EPOCHSECONDS
+        on_ac && now_source=ac || now_source=bat
+        [[ $now_source == "$source" ]] || { source=$now_source; use_settings; }
+        if lid_closed; then
+            if [[ $lid_was == open ]]; then lid_was=closed; lid_shut; continue   # after waking, start with the time check above
+            elif [[ $lid == sleep ]] && (( EPOCHSECONDS - awake_since >= 30 )) && ! external_screen; then lid_shut; continue   # woke up with the lid still shut
+            fi
+        elif [[ $lid_was == closed ]]; then lid_was=open; lid_opened; fi
+        if (( EPOCHSECONDS - idle_check >= 10 )); then idle_check=$EPOCHSECONDS; check_idle; fi
+    done
+}
+running() { local pid; [[ -r $PIDFILE ]] && read -r pid < "$PIDFILE" 2>/dev/null && kill -0 "$pid" 2>/dev/null && echo "$pid"; }
+start() {
+    local pid
+    command -v xset >/dev/null || { echo "sleep-settings: needs xorg-xset" >&2; return 1; }
+    if pid=$(running); then kill "$pid"; for _ in {1..30}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done; fi
+    # logind leaves the lid to us for as long as the helper lives, and handles it itself if it stops
+    setsid -f systemd-inhibit --what=handle-lid-switch --mode=block --who="laptop menu" --why="Lid settings" \
+        "$THEME_DIR/bin/sleep-settings" helper >/dev/null 2>&1
+}
+reload() { local pid; if pid=$(running); then kill -HUP "$pid"; else start; fi; }
+
+# ---------------------------------------------------------------- menu
+time_label() { case $1 in 0) echo "Never" ;; other) echo "Other…" ;; *) (( $1 % 60 == 0 )) && echo "$(( $1 / 60 )) h" || echo "$1 min" ;; esac; }
+lid_label()  { case $1 in sleep) echo "Sleep" ;; screen) echo "Screen off, keep running" ;; nothing) echo "Do nothing" ;; esac; }
+open_label() { [[ $1 == lock ]] && echo "Ask for password" || echo "Carry on"; }
+lock_label() { case $1 in screen) echo "Screen off or sleep" ;; sleep) echo "Sleep only" ;; never) echo "Never" ;; esac; }
+summary() {
+    load; [[ -e $AWAKE ]] && { echo "Kept awake"; return; }
+    local s=bat a b; on_ac && s=ac; a="${s}_screen"; b="${s}_sleep"
+    a=$(time_label "${!a}"); b=$(time_label "${!b}"); echo "Screen ${a,}, sleep ${b,}"
+}
+pick() { # pick <heading> <setting> <labeller> <value>...
+    local heading=$1 key=$2 labeller=$3 now=${!2} value; shift 3
+    local values=("$@")
+    pick_rows() { local v; for v in "${values[@]}"; do emit "$v" "$("$labeller" "$v")$([[ $v == "$now" ]] && echo "  (current)")"; done; }
+    value=$(choose "$heading" pick_rows "${submenu[@]}" -theme-str "listview { lines: ${#values[@]}; }")
+    if [[ $value == other ]]; then
+        value=$(ask "minutes" -mesg "1 to 600"); value=${value//[^0-9]/}
+        [[ -n $value ]] || return
+        value=$(( 10#${value:0:4} )); (( value >= 1 && value <= 600 )) || { say "Use 1 to 600 minutes"; return; }
+    fi
+    [[ -n $value ]] || return
+    printf -v "$key" %s "$value"
+    for key in ac_screen ac_sleep ac_lid bat_screen bat_sleep bat_lid lid_open lock; do echo "$key=${!key}"; done > "$CONF"
+    reload
+}
+rows() {
+    emit awake      "Keep awake             $([[ -e $AWAKE ]] && echo On || echo Off)"
+    emit ac_screen  "Plugged in, screen off $(time_label "$ac_screen")"
+    emit ac_sleep   "Plugged in, sleep      $(time_label "$ac_sleep")"
+    emit ac_lid     "Plugged in, lid shut   $(lid_label "$ac_lid")"
+    emit bat_screen "Battery, screen off    $(time_label "$bat_screen")"
+    emit bat_sleep  "Battery, sleep         $(time_label "$bat_sleep")"
+    emit bat_lid    "Battery, lid shut      $(lid_label "$bat_lid")"
+    emit lid_open   "Lid opened             $(open_label "$lid_open")"
+    emit lock       "Lock on                $(lock_label "$lock")"
+}
+menu() {
+    local again=("$@") key
+    command -v xset >/dev/null || { say "Sleep settings need xorg-xset, see the README"; return; }
+    [[ -n $(running) ]] || start
+    while :; do
+        load
+        key=$(choose "sleep and lid" rows "${again[@]}" -theme-str 'window { width: 32em; } listview { lines: 9; }')
+        again=("${submenu[@]}")
+        case $key in
+            awake)      if [[ -e $AWAKE ]]; then rm -f "$AWAKE"; else touch "$AWAKE"; fi; reload ;;
+            *_screen)   pick "screen off after" "$key" time_label 1 2 3 5 10 15 30 0 other ;;
+            *_sleep)    pick "sleep after" "$key" time_label 5 10 15 30 45 60 120 0 other ;;
+            *_lid)      pick "lid shut" "$key" lid_label sleep screen nothing ;;
+            lid_open)   pick "lid opened" lid_open open_label lock resume ;;
+            lock)       pick "lock on" lock lock_label screen sleep never ;;
+            *) return ;;
+        esac
+    done
+}
+
+case ${1:-menu} in
+    menu)   title="Sleep"; source "$THEME_DIR/lib/menu.sh"; menu "${@:2}" ;;
+    label)  summary ;;
+    start)  start ;;
+    helper) helper ;;
+    *) sed -n '2s/^# //p' "$0" >&2; exit 1 ;;
+esac

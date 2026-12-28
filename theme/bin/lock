@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
 THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+# Locking by hand always locks. When xss-lock asks (screen off, sleep, lid), follow the sleep settings.
+if [[ $(cat "/proc/$PPID/comm" 2>/dev/null) == xss-lock ]]; then
+    once="${XDG_RUNTIME_DIR:-/tmp}/sleep-settings.lock"
+    if [[ -f $once ]]; then
+        answer=$(<"$once"); rm -f "$once"
+        [[ $answer == no ]] && exit 0
+    else
+        case $(sed -n 's/^lock=//p' "$HOME/.config/laptop-sleep.conf" 2>/dev/null) in
+            never) exit 0 ;;
+            sleep) [[ -n ${XSS_SLEEP_LOCK_FD:-} ]] || exit 0 ;;
+        esac
+    fi
+fi
 bg="000000"
 [[ -f $THEME_DIR/.state ]] && { source "$THEME_DIR/.state"; bg=${bg#\#}; }
 exec i3lock --nofork -e -f -c "$bg" "$@"

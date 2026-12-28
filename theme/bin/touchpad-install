@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# usage: touchpad-install [speed]   -1 (slow) to 1 (fast), default TOUCHPAD_SPEED from theme.conf
+set -euo pipefail
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+CONF="$THEME_DIR/theme.conf"
+source "$CONF"
+speed=${1:-${TOUCHPAD_SPEED:-0}}
+[[ $speed =~ ^-?(0?\.[0-9]+|0|1|[01]\.0*)$ ]] \
+    || { echo "touchpad-install: speed must be between -1 and 1, like 0.4" >&2; exit 1; }
+
+sed "s/@SPEED@/$speed/" "$THEME_DIR/system/30-touchpad.conf" \
+    | sudo install -Dm644 /dev/stdin /etc/X11/xorg.conf.d/30-touchpad.conf
+if grep -q '^TOUCHPAD_SPEED=' "$CONF"; then sed -i "s/^TOUCHPAD_SPEED=.*/TOUCHPAD_SPEED=$speed/" "$CONF"
+else printf '\nTOUCHPAD_SPEED=%s\n' "$speed" >> "$CONF"; fi
+
+# with xinput the change can be felt right away, otherwise it needs a new login
+live=0
+if [[ -n ${DISPLAY:-} ]] && command -v xinput >/dev/null; then
+    for id in $(xinput list --id-only); do
+        xinput list-props "$id" 2>/dev/null | grep -q 'libinput Tapping Enabled (' || continue
+        xinput set-prop "$id" "libinput Accel Speed" "$speed" && xinput set-prop "$id" "libinput Tapping Enabled" 1 && live=1
+    done
+fi
+(( live )) && echo "Touchpad speed set to $speed." || echo "Touchpad speed set to $speed, log out and back in to feel it."

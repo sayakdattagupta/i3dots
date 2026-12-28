@@ -11,6 +11,10 @@ remember() {
     mkdir -p "${STATE_FILE%/*}"; touch "$STATE_FILE"
     sed -i "/^$1=/d" "$STATE_FILE"; echo "$1=$2" >> "$STATE_FILE"
 }
+conf_set() { # conf_set <name> <number>: change a setting in theme.conf
+    if grep -q "^$1=" "$THEME_DIR/theme.conf"; then sed -i "s|^$1=[^ #]*|$1=$2|" "$THEME_DIR/theme.conf"
+    else printf '\n%s=%s\n' "$1" "$2" >> "$THEME_DIR/theme.conf"; fi
+}
 mark() { [[ $1 == "$2" ]] && echo "  (current)"; }
 
 # --- refresh rate of the built-in screen
@@ -118,6 +122,67 @@ night_menu() {
     [[ -n $pick ]] && night_set "$pick" && remember night "$pick"
 }
 
+# --- screen brightness: a strip of percentages with live preview, like the warmth slider
+LEVELS=(5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100)
+light()     { brightnessctl -q -c backlight set "$1" 2>/dev/null; }
+light_get() { brightnessctl -m -c backlight 2>/dev/null | head -1 | cut -d, -f4 | tr -d %; }
+light_preview() { # moves can overtake each other, so only the newest is shown
+    [[ -e $PREVIEW && $1 =~ ^[0-9]{1,3}$ ]] || return
+    echo "$1" > "$PREVIEW"
+    exec 9>"$PREVIEW.lock"; flock -w 2 9 || return
+    [[ -e $PREVIEW ]] && light "$(<"$PREVIEW")%"
+}
+light_slider() {
+    local before now i at=0 pick
+    before=$(brightnessctl -c backlight get); now=$(light_get)
+    for i in "${!LEVELS[@]}"; do (( LEVELS[i] <= now )) && at=$i; done
+    echo "$now" > "$PREVIEW"
+    pick=$(printf '%s\n' "${LEVELS[@]}" | rofi -dmenu -format i -selected-row "$at" "${submenu[@]}" \
+        -on-selection-changed "$THEME_DIR/bin/laptop-menu preview-light {entry}" \
+        -mesg "Brightness in %, now $now. Arrows or mouse. Enter keeps it, Escape undoes it." \
+        -kb-move-char-back "" -kb-move-char-forward "" -kb-row-left "Left" -kb-row-right "Right" \
+        -theme-str 'window { width: 46em; } mainbox { children: [ message, listview ]; } listview { columns: 20; lines: 1; spacing: 0; }' \
+        -theme-str 'element { padding: 0.5em 0; children: [ element-text ]; } element-text { horizontal-align: 0.5; }')
+    ( flock -w 2 9; rm -f "$PREVIEW" ) 9>"$PREVIEW.lock"
+    if [[ $pick =~ ^[0-9]+$ ]]; then light "${LEVELS[$pick]}%"; else light "$before"; fi
+}
+
+# --- touchpad and mouse speed, -1 to 1. Kept in theme.conf and set again at login
+pointers() { # pointers <touchpad|mouse>: the matching xinput ids
+    local id props kind
+    for id in $(xinput list --id-only 2>/dev/null); do
+        props=$(xinput list-props "$id" 2>/dev/null)
+        [[ $props == *"libinput Accel Speed ("* ]] || continue
+        [[ $props == *"libinput Tapping Enabled ("* ]] && kind=touchpad || kind=mouse
+        [[ $kind == "$1" ]] && echo "$id"
+    done
+}
+speed_get()   { local v; v=$(sed -n "s/^${1^^}_SPEED=\"\{0,1\}\([-0-9.]*\).*/\1/p" "$THEME_DIR/theme.conf"); echo "${v:-0}"; }
+speed_apply() { local id; for id in $(pointers "$1"); do xinput set-prop "$id" "libinput Accel Speed" "$2" 2>/dev/null; done; }
+speed_set()   { # speed_set <touchpad|mouse> <number>: kept between -1 and 1
+    local value
+    value=$(awk -v v="$2" 'BEGIN { if (v > 1) v = 1; if (v < -1) v = -1; v = sprintf("%.2f", v) + 0; print v == 0 ? 0 : v }')
+    speed_apply "$1" "$value"; conf_set "${1^^}_SPEED" "$value"
+}
+speed_rows() { emit faster "Faster"; emit slower "Slower"; emit type "Type a number…"; emit reset "Back to normal (0)"; }
+speed_menu() { # stays open, so you can feel each step
+    local kind=$1 row=0 now text
+    command -v xinput >/dev/null || { say "Pointer speed needs xorg-xinput, see the README"; return; }
+    while :; do
+        now=$(speed_get "$kind")
+        case $(choose "$kind speed [$now]" speed_rows "${submenu[@]}" -selected-row "$row" \
+               -mesg "From -1 (slow) to 1 (fast). Escape when it feels right." -theme-str 'listview { lines: 4; }') in
+            faster) row=0; speed_set "$kind" "$(awk -v v="$now" 'BEGIN { print v + 0.1 }')" ;;
+            slower) row=1; speed_set "$kind" "$(awk -v v="$now" 'BEGIN { print v - 0.1 }')" ;;
+            type)   row=2; text=$(ask "$kind speed" -filter "$now") || continue
+                    text=${text//,/.}; text=${text// /}
+                    if [[ $text =~ ^-?([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]]; then speed_set "$kind" "$text"; else say "Use a number from -1 to 1, like 0.4"; fi ;;
+            reset)  row=3; speed_set "$kind" 0 ;;
+            *) return ;;
+        esac
+    done
+}
+
 # --- keyboard light
 kbd()       { brightnessctl -q -d '*::kbd_backlight' "$@" 2>/dev/null; }
 kbd_get()   { brightnessctl -d '*::kbd_backlight' get 2>/dev/null; }
@@ -155,19 +220,27 @@ main_rows() {
     local rate; read -r _ _ rate _ <<< "$(screen)"
     emit power "Power preset     $("$THEME_DIR/bin/power-presets" label)"
     [[ -n $rate ]] && emit refresh "Refresh rate     $(printf '%.0f Hz' "$rate")"
+    [[ -n $(light_get) ]] && emit light "Brightness       $(light_get)%"
     emit night "Night light      $(night_label "$(night_get)")"
     [[ -n $(kbd_get) ]] && emit kbd "Keyboard light   $(kbd_label "$(kbd_get)")"
+    emit touchpad "Touchpad speed   $(speed_get touchpad)"
+    emit mouse "Mouse speed      $(speed_get mouse)"
+    emit sleep "Sleep and lid    $("$THEME_DIR/bin/sleep-settings" label)"
     compgen -G '/sys/class/power_supply/BAT*/charge_control_end_threshold' >/dev/null \
         && emit charge "Charge limit     $(cat /sys/class/power_supply/BAT*/charge_control_end_threshold | head -1)%"
 }
 menu() { # comes back after each change, Escape closes it
-    local again=("$@")
+    local again=("$@") key
     while :; do
-        case $(choose "laptop" main_rows "${again[@]}" -mesg "$(stats)" -theme-str 'listview { lines: 5; }') in
+        key=$(choose "laptop" main_rows "${again[@]}" -mesg "$(stats)" -theme-str 'window { width: 30em; } listview { lines: 9; }')
+        case $key in
             power)   "$THEME_DIR/bin/power-presets" menu "${submenu[@]}" ;;
             refresh) refresh_menu ;;
             night)   night_menu "${submenu[@]}" ;;
+            light)   light_slider ;;
             kbd)     kbd_menu ;;
+            touchpad|mouse) speed_menu "$key" ;;
+            sleep)   "$THEME_DIR/bin/sleep-settings" menu "${submenu[@]}" ;;
             charge)  "$THEME_DIR/bin/charge-limit" menu "${submenu[@]}" ;;
             *)       return ;;
         esac
@@ -186,8 +259,10 @@ case ${1:-menu} in
     keyboard)
         [[ -n ${2:-} ]] || { kbd_get; exit; }
         [[ $2 == off ]] && kbd set 0 || kbd set "$2" ;;
+    preview-light) light_preview "${2:-}" ;;
     preview) night_preview "${*:2}" ;;
     restore) # at login
+        for kind in touchpad mouse; do [[ $(speed_get $kind) == 0 ]] || speed_apply $kind "$(speed_get $kind)"; done
         [[ -z $(recall refresh) ]] || refresh_set "$(recall refresh)"
         [[ $(night_get) == off ]] || ! command -v redshift >/dev/null || night_set "$(night_get)" ;;
     *) sed -n '2s/^# //p' "$0" >&2; exit 1 ;;
