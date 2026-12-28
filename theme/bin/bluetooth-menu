@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# usage: bluetooth-menu [menu | watch <colour when off>]
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+title="Bluetooth"
+source "$THEME_DIR/lib/menu.sh"
+
+bt()        { timeout "${wait:-3}" bluetoothctl "$@" 2>/dev/null; }
+powered()   { bt show | grep -q 'Powered: yes'; }
+devices()   { bt devices "$@" | sed -n 's/^Device //p'; }   # "<address> <name>" per line
+connected() { devices Connected | grep -q "^$1 "; }
+paired()    { devices Paired | grep -q "^$1 "; }
+
+status() {
+    if ! powered; then echo "%{F$1}$ic_bt_off%{F-}"
+    elif [[ -n $(devices Connected) ]]; then echo "$ic_bt_connected"
+    else echo "$ic_bt"; fi
+}
+watch() { # prints a new icon whenever the adapter or a device changes state
+    status "$1"
+    gdbus monitor --system --dest org.bluez | while read -r line; do
+        case $line in *"'Powered'"*|*"'Connected'"*|*"is owned by"*|*"does not have an owner"*) status "$1" ;; esac
+    done
+}
+
+declare -A seen
+list_devices() { # list_devices <note> [filter]
+    local mac name
+    while read -r mac name; do
+        # devices that have not sent a name yet are listed by address; skip them
+        [[ -n $name && ${name//-/:} != "$mac" && -z ${seen[$mac]:-} ]] || continue
+        seen[$mac]=1
+        emit "$mac $name" "$ic_bt  $name$1"
+    done < <(devices "${@:2}")
+}
+main_rows() {
+    trap 'kill $(jobs -p) 2>/dev/null' EXIT; trap exit TERM PIPE
+    emit more "$ic_more  More options"
+    list_devices "  (connected)" Connected
+    list_devices "" Paired
+    bluetoothctl --timeout 60 scan on </dev/null >/dev/null 2>&1 &
+    for _ in {1..60}; do sleep 1 & wait $!; list_devices "  (new)"; done   # wait, so closing the menu stops the scan at once
+}
+more_rows() {
+    emit off "Turn Bluetooth off"
+    [[ -n $(devices Paired) ]] && emit forget "Forget a device"
+}
+off_rows()    { emit on "$ic_bt  Turn Bluetooth on"; }
+paired_rows() { list_devices "" Paired; }
+
+connect() { # connect <address> <name>
+    say "Connecting to $2…"
+    wait=20 bt connect "$1" >/dev/null
+    connected "$1" && say "Connected to $2" || say "Could not connect to $2. Is it on and in range?"
+}
+# until_seen <seconds> <pattern>: reads the bluetoothctl session until the pattern shows up in $out
+until_seen() {
+    local end=$(( SECONDS + $1 )) part
+    while (( SECONDS < end )); do
+        [[ $out =~ $2 ]] && return 0
+        part=""; IFS= read -r -t 0.5 -u "${BT[0]}" part && part+=$'\n'
+        out+=$part
+        # some devices ask to confirm a code even though we said we cannot show one
+        [[ $part == *"(yes/no)"* ]] && echo yes >&"${BT[1]}"
+    done
+    [[ $out =~ $2 ]]
+}
+pair_session() { # pair_session <address>: sets $reason when it fails
+    local out="" result='Pairing successful|Failed to pair: [A-Za-z.]+|not available'
+    coproc BT { exec bluetoothctl --agent NoInputNoOutput 2>&1; }
+    until_seen 3 'Agent registered'
+    printf 'pairable on\nscan on\n' >&"${BT[1]}"
+    # the device is forgotten soon after scanning stops, so find it again first
+    if until_seen 15 "Device $1"; then
+        printf 'scan off\npair %s\n' "$1" >&"${BT[1]}"
+        until_seen 25 "$result"
+        case ${BASH_REMATCH[0]:-} in
+            "Pairing successful") reason="" ;;
+            "Failed to pair: "*)  reason=${BASH_REMATCH[0]##*[. ]} ;;
+            *)                    reason="NoAnswer" ;;
+        esac
+    else
+        reason="NotFound"
+    fi
+    kill "$BT_PID" 2>/dev/null; wait "$BT_PID" 2>/dev/null
+}
+pair() { # pair <address> <name>
+    local reason="" hint
+    say "Pairing with $2…"
+    if bt info "$1" | grep -q 'Icon: input-keyboard'; then
+        # keyboards may show a code that has to be typed on them
+        "$(sed -n 's/^TERMINAL="\{0,1\}\([^" ]*\).*/\1/p' "$THEME_DIR/theme.conf")" \
+            -e bluetoothctl --agent KeyboardDisplay --timeout 60 pair "$1"
+    else
+        pair_session "$1"
+    fi
+    if ! paired "$1"; then
+        case $reason in
+            NotFound) hint="It is not visible any more. Put it in pairing mode and try again." ;;
+            NoAnswer|ConnectionAttemptFailed|AuthenticationTimeout)
+                      hint="It did not answer. Disconnect it from your phone, put it in pairing mode and try again." ;;
+            Authentication*) hint="It refused. Put it in pairing mode and try again." ;;
+            *)        hint="Put it in pairing mode and try again." ;;
+        esac
+        say "Could not pair with $2. $hint${reason:+ ($reason)}"
+        return
+    fi
+    bt trust "$1" >/dev/null   # lets it reconnect by itself
+    connect "$1" "$2"
+}
+
+menu() {
+    local key mac name
+    if ! powered; then
+        [[ $(choose "bluetooth" off_rows -theme-str 'listview { lines: 1; }') == on ]] || return
+        rfkill unblock bluetooth 2>/dev/null
+        bt power on >/dev/null; powered && say "Bluetooth on" || say "Could not turn Bluetooth on"
+        return
+    fi
+    key=$(choose "bluetooth" main_rows -theme-str 'entry { placeholder: "Scanning, more may appear…"; }')
+    [[ $key == more ]] && key=$(choose "bluetooth" more_rows "${submenu[@]}" -theme-str 'listview { lines: 2; }')
+    case $key in
+        "")  return ;;
+        off) bt power off >/dev/null; say "Bluetooth off"; return ;;
+        forget)
+            read -r mac name <<< "$(choose "forget" paired_rows "${submenu[@]}")"
+            [[ -n $mac ]] || return
+            bt remove "$mac" >/dev/null; paired "$mac" && say "Could not forget $name" || say "Forgot $name"
+            return ;;
+    esac
+    read -r mac name <<< "$key"
+    exec 9>"${XDG_RUNTIME_DIR:-/tmp}/bluetooth-menu.lock"
+    flock -n 9 || { say "Still busy with the last device, one moment"; return; }
+    if connected "$mac"; then
+        bt disconnect "$mac" >/dev/null; say "Disconnected from $name"
+    elif paired "$mac"; then connect "$mac" "$name"
+    else pair "$mac" "$name"; fi
+}
+
+case ${1:-menu} in
+    menu)  menu ;;
+    watch) watch "${2:-#888888}" ;;
+    *) sed -n '2s/^# //p' "$0" >&2; exit 1 ;;
+esac

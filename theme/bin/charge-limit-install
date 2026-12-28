@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+user=${SUDO_USER:-$(id -un)}
+
+compgen -G '/sys/class/power_supply/BAT*/charge_control_end_threshold' >/dev/null \
+    || { echo "charge-limit-install: this battery has no charge limit support" >&2; exit 1; }
+limit=$("$THEME_DIR/bin/charge-limit" get)
+
+sudo install -Dm755 "$THEME_DIR/system/battery-charge-limit" /usr/local/lib/battery-charge-limit
+sed "s/@USER@/$user/" "$THEME_DIR/system/battery-charge-limit.service" \
+    | sudo install -Dm644 /dev/stdin /etc/systemd/system/battery-charge-limit.service
+sudo install -d /var/lib/battery-charge-limit
+echo "$limit" | sudo install -m644 -o "$user" /dev/stdin /var/lib/battery-charge-limit/limit
+sudo systemctl daemon-reload
+sudo systemctl enable battery-charge-limit.service
+sudo systemctl restart battery-charge-limit.service
+echo "Charge limit set to $limit%. Change it by clicking the battery in the bar."

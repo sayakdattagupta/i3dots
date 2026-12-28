@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# usage: charge-limit [menu [rofi args] | get | set <20-100|off> | once | sync]
+set -euo pipefail
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+ROOT="$(dirname "$THEME_DIR")"
+CONF="$THEME_DIR/theme.conf"
+SAVED=/var/lib/battery-charge-limit/limit
+shopt -s nullglob
+files=(/sys/class/power_supply/BAT*/charge_control_end_threshold)
+
+say() { echo "charge-limit: $1" >&2; notify-send -a theme "Charge limit" "$1" 2>/dev/null || true; }
+die() { say "$1"; exit 1; }
+
+parse() {
+    local v=${1%\%}
+    [[ ${v,,} == off ]] && v=100
+    [[ $v =~ ^([2-9][0-9]|100)$ ]] || return 1
+    echo "$v"
+}
+configured() { parse "$(sed -n 's/^CHARGE_LIMIT="\{0,1\}\([^" #]*\).*/\1/p' "$CONF")" || echo 100; }
+ready()      { [[ -w $SAVED && -w ${files[0]} ]]; }
+write()      { local f; for f in "${files[@]}"; do echo "$1" > "$f"; done; }
+need_ready() {
+    (( ${#files[@]} )) || die "this battery has no charge limit support"
+    ready || die "run $THEME_DIR/bin/charge-limit-install once to set this up"
+}
+
+set_limit() {
+    local limit
+    limit=$(parse "$1") || die "'$1' is not a limit, use 20-100 or off"
+    need_ready
+    write "$limit"
+    echo "$limit" > "$SAVED"
+    if grep -q '^CHARGE_LIMIT=' "$CONF"; then
+        sed -i "s|^CHARGE_LIMIT=[^ #]*|CHARGE_LIMIT=$limit|" "$CONF"
+    else
+        printf '\nCHARGE_LIMIT=%s\n' "$limit" >> "$CONF"
+    fi
+    "$THEME_DIR/apply.sh" --no-reload >/dev/null
+    [[ -z ${DISPLAY:-} ]] || "$ROOT/polybar/launch.sh" >/dev/null 2>&1
+    (( limit == 100 )) && say "Off, charging to 100%" || say "Charging stops at $limit%"
+}
+
+once() {
+    need_ready
+    write 100
+    say "Charging to 100% this time, back to $(configured)% at next boot"
+}
+
+menu() {
+    need_ready
+    local limit live v pick
+    limit=$(configured); live=$(<"${files[0]}")
+    pick=$(
+        {
+            for v in 60 70 80 90; do
+                (( v == live )) && echo "$v%  (current)" || echo "$v%"
+            done
+            if (( limit == 100 )); then
+                echo "Off  (current)"
+            else
+                echo "Off"
+                (( live == 100 )) && echo "Once to 100%  (current)" || echo "Once to 100%"
+            fi
+        } | rofi -dmenu -i -p "charge limit [$live%]" "$@" \
+            -theme-str 'window { width: 24em; } listview { lines: 6; } element-icon { enabled: false; }'
+    ) || exit 0
+    case $pick in
+        "")    exit 0 ;;
+        Once*) once ;;
+        *)     set_limit "${pick%% *}" ;;
+    esac
+}
+
+case ${1:-menu} in
+    menu) menu "${@:2}" ;;
+    get)  configured ;;
+    set)  set_limit "${2:-}" ;;
+    once) once ;;
+    sync)
+        # called by apply.sh; only acts on a changed setting, so "once" survives a theme change
+        (( ${#files[@]} )) || exit 0
+        limit=$(configured)
+        if ! ready; then
+            (( limit == 100 )) || echo "theme: warning: charge limit not active; run $THEME_DIR/bin/charge-limit-install" >&2
+        elif [[ $(<"$SAVED") != "$limit" ]]; then
+            write "$limit"; echo "$limit" > "$SAVED"
+        fi ;;
+    *) sed -n '2s/^# //p' "$0" >&2; exit 1 ;;
+esac

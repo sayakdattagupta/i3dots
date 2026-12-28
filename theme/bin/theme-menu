@@ -5,7 +5,7 @@ menu() { rofi -dmenu -i -p "$1" -theme-str 'window { width: 24em; } element-icon
 get()  { sed -n "s/^$1=\"\{0,1\}\([^\" ]*\).*/\1/p" "$CONF"; }
 set_() { sed -i "s|^$1=[^ #]*|$1=$2|" "$CONF"; }
 
-section=$(printf '%s\n' "Palette" "Wallpaper" "Scale" "Animations" "Edit theme.conf" | menu "theme")
+section=$(printf '%s\n' "Palette" "Wallpaper" "Scale" "Animations" "Laptop settings" "Edit theme.conf" | menu "theme")
 case $section in
     Palette)
         cur=$(get PALETTE)
@@ -25,6 +25,8 @@ case $section in
     Animations)
         pick=$(printf '%s\n' fade off appear slide fly | menu "animations [$(get ANIMATIONS)]") || exit 0
         set_ ANIMATIONS "\"$pick\"" ;;
+    "Laptop settings")
+        exec "$THEME_DIR/bin/laptop-menu" menu -no-click-to-exit ;;   # else releasing the click closes it
     "Edit theme.conf")
         exec ${TERMINAL:-alacritty} -e "${EDITOR:-nano}" "$CONF" ;;
     *) exit 0 ;;

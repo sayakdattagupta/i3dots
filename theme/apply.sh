@@ -57,6 +57,7 @@ radius_small_px=$(px "$(calc "$RADIUS * 0.6")")
 bar_height_px=$(px "$BAR_HEIGHT")
 bar_pad_px=$(px 8)
 mod_gap_px=$(px 9)
+icon_gap_px=$(px 4)
 ws_pad_px=$(px 7)
 line_px=$(px 3)
 cursor_size=$(px 24)
@@ -98,10 +99,15 @@ done
 for a in /sys/class/power_supply/{AC,ADP,ACAD}*; do
     if [[ -e $a ]]; then adapter=$(basename "$a"); break; fi
 done
-modules_right="pulseaudio cpu memory filesystem network"
-[[ -n $battery ]] && modules_right+=" battery"
-modules_right+=" tray power"
+modules_right=""
+for m in ${BAR_MODULES:-pulseaudio memory network bluetooth battery tray power}; do
+    [[ $m == battery && -z $battery ]] && continue
+    [[ $m == bluetooth && -z $(ls /sys/class/bluetooth 2>/dev/null) ]] && continue
+    modules_right+="$m "
+done
 battery=${battery:-BAT0}; adapter=${adapter:-AC}
+charge_limit=$("$THEME_DIR/bin/charge-limit" get)
+battery_full_at=$(( charge_limit - 2 ))
 
 dunst_offset_x=$(calc "int($GAPS_OUTER + $GAPS_INNER + 6)")
 dunst_offset_y=$(calc "int($GAPS_OUTER + $GAPS_INNER + $BAR_HEIGHT + $BAR_BORDER + 6)")
@@ -184,7 +190,7 @@ vars=(root scale dpi mod terminal font font_size font_size_rofi
       border border_px radius radius_px radius_small_px picom_exec gaps_inner_px gaps_outer_px smart_gaps
       float_max_w float_max_h dialog_w dialog_h vbox_exec
       bar_bg bar_height_px bar_bottom bar_border_top bar_border_bottom bar_pad_px
-      mod_gap_px line_px bar_fonts modules_right battery adapter
+      mod_gap_px icon_gap_px line_px bar_fonts modules_right battery adapter battery_full_at
       ws_focused ws_unfocused ws_urgent ws_focused_fg ws_focused_bg ws_focused_ul ws_pad_px
       clock_format clock_format_alt ic_clock_sp ic_rofi_drun ic_rofi_run ic_rofi_window
       dunst_origin dunst_offset_x dunst_offset_y dunst_alpha rofi_alpha term_opacity
@@ -212,6 +218,7 @@ render rofi-config.rasi     rofi/config.rasi
 render rofi-theme.rasi      rofi/theme.rasi
 render Xresources           x11/Xresources
 render gtk3-settings.ini    gtk-3.0/settings.ini
+render gtk3-settings.ini    gtk-4.0/settings.ini
 render nvim-colors.lua      nvim/colors/palette.lua
 render fastfetch.jsonc      fastfetch/config.jsonc
 render sddm-Main.qml        sddm/Main.qml
@@ -229,6 +236,23 @@ if [[ $ROOT == "$HOME/.config" ]]; then
     sed -i '/^! >>> theme/,/^! <<< theme/d; /^Xft\.dpi:/d' "$xres"
     printf '! >>> theme (managed by ~/.config/theme/apply.sh)\nXft.dpi: %s\nXcursor.size: %s\n! <<< theme\n' \
         "$dpi" "$cursor_size" >> "$xres"
+    "$THEME_DIR/bin/charge-limit" sync || warn "could not set the charge limit"
+    # the bar has its own Wi-Fi menu; nm-applet keeps running for password prompts, without its icon
+    if [[ " $modules_right" == *" network "* ]] && command -v nm-applet >/dev/null; then
+        gsettings set org.gnome.nm-applet show-applet false || true
+    fi
+fi
+
+# Firefox already follows Xft.dpi for its scale and the GTK font for its interface, so only
+# code text on web pages needs setting (12pt is 16px there; code is kept slightly smaller).
+if [[ $ROOT == "$HOME/.config" ]]; then
+    for prefs in "$HOME"/.config/mozilla/firefox/*/prefs.js "$HOME"/.mozilla/firefox/*/prefs.js; do
+        [[ -f $prefs ]] || continue
+        userjs="${prefs%/*}/user.js"; touch "$userjs"
+        sed -i '/^\/\/ >>> theme/,/^\/\/ <<< theme/d' "$userjs"
+        printf '// >>> theme (managed by ~/.config/theme/apply.sh)\nuser_pref("font.name.monospace.x-western", "%s");\nuser_pref("font.size.monospace.x-western", %s);\n// <<< theme\n' \
+            "$TERM_FONT" "$(calc "int($FONT_SIZE * 7 / 6 + 0.5)")" >> "$userjs"
+    done
 fi
 
 resolve_path() { [[ $1 == /* ]] && echo "$1" || echo "$ROOT/$1"; }
@@ -252,7 +276,7 @@ echo "theme: rendered '$name' (scale $SCALE, dpi $dpi, font '$FONT', icons $ICON
 xrdb -merge "$ROOT/x11/Xresources"
 "$THEME_DIR/bin/wallpaper" restore || true
 
-if pgrep -x i3 >/dev/null; then
+if i3-msg -t get_version >/dev/null 2>&1; then
     if [[ -n $prev_dpi && $prev_dpi != "$dpi" ]]; then
         i3-msg -q restart
     else

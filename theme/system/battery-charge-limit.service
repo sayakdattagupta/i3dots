@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore the battery charge limit
+StartLimitIntervalSec=60
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/battery-charge-limit @USER@
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

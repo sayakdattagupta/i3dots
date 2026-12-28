@@ -5,7 +5,7 @@ DEST="$HOME/.config"
 BACKUP="$DEST/theme-backup-$(date +%Y%m%d-%H%M%S)"
 
 mkdir -p "$BACKUP"
-for p in i3 polybar dunst picom alacritty rofi walls theme x11 gtk-3.0/settings.ini nvim fastfetch; do
+for p in i3 polybar dunst picom alacritty rofi walls theme x11 gtk-3.0/settings.ini gtk-4.0/settings.ini nvim fastfetch; do
     if [[ -e $DEST/$p ]]; then
         mkdir -p "$BACKUP/$(dirname "$p")"
         cp -a "$DEST/$p" "$BACKUP/$p"
@@ -25,9 +25,10 @@ mkdir -p "$DEST/nvim"
 cp -an "$SRC/nvim/init.lua" "$DEST/nvim/"
 
 "$DEST/theme/apply.sh"
-[[ -n ${DISPLAY:-} ]] && pgrep -x i3 >/dev/null && i3-msg -q restart || true
+[[ -n ${DISPLAY:-} ]] && i3-msg -t get_version >/dev/null 2>&1 && i3-msg -q restart || true
 echo
-echo "Installed and applied. Log out and back in once so the VirtualBox"
-echo "services and the new DPI are picked up from a clean start."
+echo "Installed and applied. Log out and back in once so autostarted programs"
+echo "and the new DPI are picked up from a clean start."
 echo "Restore the old setup any time with:  cp -a $BACKUP/. ~/.config/"
 echo "Theme the login screen (SDDM, needs sudo):  ~/.config/theme/bin/sddm-install"
+echo "Enable the battery charge limit (once, needs sudo):  ~/.config/theme/bin/charge-limit-install"

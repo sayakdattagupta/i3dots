@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+title="Wi-Fi"
+source "$THEME_DIR/lib/menu.sh"
+
+declare -A seen
+list_networks() { # list_networks <rescan yes|no>: one row per name, connected first, then by signal
+    local used signal security ssid icon note
+    while IFS=: read -r used signal security ssid; do
+        [[ -n $ssid && -z ${seen[$ssid]:-} ]] || continue
+        seen[$ssid]=1
+        if   (( signal >= 75 )); then icon=$ic_wifi_4
+        elif (( signal >= 50 )); then icon=$ic_wifi_3
+        elif (( signal >= 25 )); then icon=$ic_wifi_2
+        else icon=$ic_wifi_1; fi
+        note=""
+        [[ -z $security || $security == -- ]] && note="  (open)"
+        [[ $used == "*" ]] && note="  (connected)"
+        emit "net:$used:$security:$ssid" "$icon  $ssid$note"
+    done < <(nmcli -t -e no -f IN-USE,SIGNAL,SECURITY,SSID device wifi list --rescan "$1" 2>/dev/null \
+             | LC_ALL=C sort -t: -k1,1r -k2,2nr)
+}
+
+saved() { # uuid and name of every saved network, tab separated
+    local uuid
+    while IFS= read -r uuid; do
+        printf '%s\t%s\n' "$uuid" "$(nmcli -e no -g 802-11-wireless.ssid connection show uuid "$uuid")"
+    done < <(nmcli -t -f UUID,TYPE connection show | sed -n 's/:802-11-wireless$//p')
+}
+uuid_of() { saved | awk -F'\t' 'BEGIN { s = ARGV[1]; ARGV[1] = "" } $2 == s { print $1; exit }' "$1"; }
+
+main_rows() {
+    emit more "$ic_more  More options"
+    list_networks no
+    list_networks yes
+}
+off_rows()       { emit on "$ic_wifi  Turn Wi-Fi on"; }
+connected_rows() { emit down "Disconnect"; emit forget "Forget this network"; }
+more_rows() {
+    emit off "Turn Wi-Fi off"
+    emit hidden "Join a hidden network"
+    emit forget "Forget a saved network"
+    command -v nm-connection-editor >/dev/null && emit edit "Edit connections"
+}
+saved_rows() { local uuid ssid; while IFS=$'\t' read -r uuid ssid; do emit "$uuid" "$ssid"; done < <(saved); }
+
+forget() { # forget <uuid> <name>
+    nmcli connection delete uuid "$1" >/dev/null 2>&1 && say "Forgot $2" || say "Could not forget $2"
+}
+
+join() { # join <name> [nmcli args]: a network that is not saved yet
+    local ssid=$1 new; shift
+    say "Connecting to $ssid…"
+    if nmcli device wifi connect "$ssid" "$@" >/dev/null 2>&1; then
+        say "Connected to $ssid"
+    else
+        new=$(uuid_of "$ssid")
+        [[ -n $new ]] && nmcli connection delete uuid "$new" >/dev/null 2>&1
+        say "Could not connect to $ssid. Check the password and try again."
+    fi
+}
+
+pick_network() { # pick_network <in use> <security> <name>
+    local used=$1 security=$2 ssid=$3 uuid pass
+    uuid=$(uuid_of "$ssid")
+    if [[ $used == "*" ]]; then
+        case $(choose "$ssid" connected_rows "${submenu[@]}" -theme-str 'listview { lines: 2; }') in
+            down)   nmcli connection down uuid "$uuid" >/dev/null 2>&1 && say "Disconnected from $ssid" ;;
+            forget) forget "$uuid" "$ssid" ;;
+        esac
+    elif [[ -n $uuid ]]; then
+        say "Connecting to $ssid…"
+        nmcli connection up uuid "$uuid" >/dev/null 2>&1 && say "Connected to $ssid" || say "Could not connect to $ssid"
+    elif [[ $security == *802.1X* ]]; then
+        say "$ssid needs a username. Add it in the connection editor."
+        nm-connection-editor --create --type=802-11-wireless
+    elif [[ -z $security || $security == -- ]]; then
+        join "$ssid"
+    else
+        pass=$(ask "password" -password) && [[ -n $pass ]] && join "$ssid" password "$pass"
+    fi
+}
+
+more() {
+    local ssid pass uuid
+    case $(choose "wi-fi" more_rows "${submenu[@]}" -theme-str 'listview { lines: 4; }') in
+        off) nmcli radio wifi off && say "Wi-Fi off" ;;
+        hidden)
+            ssid=$(ask "network name") && [[ -n $ssid ]] || return
+            pass=$(ask "password (empty if open)" -password)
+            join "$ssid" ${pass:+password "$pass"} hidden yes ;;
+        forget)
+            uuid=$(choose "forget" saved_rows "${submenu[@]}") && [[ -n $uuid ]] || return
+            forget "$uuid" "$(saved | awk -F'\t' -v u="$uuid" '$1 == u { print $2 }')" ;;
+        edit) nm-connection-editor ;;
+    esac
+}
+
+if [[ $(nmcli radio wifi) != enabled ]]; then
+    [[ $(choose "wi-fi" off_rows -theme-str 'listview { lines: 1; }') == on ]] || exit 0
+    nmcli radio wifi on && say "Wi-Fi on"
+    exit
+fi
+
+active=()
+nmcli -t -f IN-USE device wifi list --rescan no 2>/dev/null | grep -q '^\*' && active=(-a 1)
+key=$(choose "wi-fi" main_rows "${active[@]}" \
+    -theme-str 'listview { lines: 10; } entry { placeholder: "Scanning, more may appear…"; }')
+case $key in
+    more)  more ;;
+    net:*) IFS=: read -r _ used security ssid <<< "$key"; pick_network "$used" "$security" "$ssid" ;;
+esac

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs as root at boot: restores the saved limit and lets user $1 change it.
+read -r saved < /var/lib/battery-charge-limit/limit
+case $saved in
+    [2-9][0-9]|100) limit=$saved ;;
+    *)              limit=100 ;;
+esac
+
+status=1
+for f in /sys/class/power_supply/BAT*/charge_control_end_threshold; do
+    [ -e "$f" ] || continue
+    chown "$1" "$f" && echo "$limit" > "$f" && status=0
+done
+exit $status
