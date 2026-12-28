@@ -190,6 +190,49 @@ kbd_label() { local l=(Off Low Medium High); echo "${l[$1]:-$1}"; }
 kbd_rows()  { local i now; now=$(kbd_get); for (( i = 0; i <= $(brightnessctl -d '*::kbd_backlight' max); i++ )); do emit "$i" "$(kbd_label "$i")$(mark "$i" "$now")"; done; }
 kbd_menu()  { local pick; pick=$(choose "keyboard light" kbd_rows "${submenu[@]}" -theme-str 'listview { lines: 4; }'); [[ -z $pick ]] || kbd set "$pick"; }
 
+# --- memory split between graphics and system (amd apus). Kept in the firmware, shared with Windows, needs a reboot
+UMA=$(compgen -G '/sys/class/drm/card*/device/uma/carveout' | head -1)
+uma_options() { # "<number> <MB>" per line
+    sed -n 's/^\([0-9]*\):.*(\([0-9]*\) \([MG]\)B)$/\1 \2 \3/p' "${UMA}_options" 2>/dev/null | awk '{ print $1, $2 * ($3 == "G" ? 1024 : 1) }'
+}
+uma_size() { uma_options | awk -v n="$1" '$1 == n { print $2 }'; }   # MB of an option
+uma_live() { awk '{ printf "%d", $1 / 1048576 }' "${UMA%/uma/carveout}/mem_info_vram_total"; }   # MB in use since boot
+gb()       { (( $1 < 1024 )) && echo "$1 MB" || echo "$(( $1 / 1024 )) GB"; }
+uma_label() {
+    local live next; live=$(uma_live); next=$(uma_size "$(cat "$UMA")")
+    [[ -z $next || $next == "$live" ]] && gb "$live" || echo "$(gb "$live"), $(gb "$next") after reboot"
+}
+uma_rows() {
+    local n mb now total; now=$(cat "$UMA")
+    total=$(( $(awk '/^MemTotal/ { print int($2 / 1024) }' /proc/meminfo) + $(uma_live) ))
+    while read -r n mb; do
+        emit "$n" "$(printf '%-7s about %d GB for the system' "$(gb "$mb")" $(( (total - mb + 512) / 1024 )))$(mark "$n" "$now")"
+    done < <(uma_options)
+}
+uma_menu() {
+    local pick size
+    pick=$(choose "graphics memory" uma_rows "${submenu[@]}" -theme-str 'window { width: 30em; } listview { lines: 6; }')
+    [[ -n $pick && $pick != "$(cat "$UMA")" ]] || return
+    size=$(gb "$(uma_size "$pick")")
+    sure_rows() { emit no "Leave it"; emit yes "Change to $size"; }
+    [[ $(choose "sure?" sure_rows "${submenu[@]}" -theme-str 'window { width: 30em; } listview { lines: 2; }' \
+        -mesg "Works after a reboot. Windows uses the same setting, so it should be shut down fully, not hibernated.") == yes ]] || return
+    "$TERMINAL" -e "$THEME_DIR/bin/laptop-menu" graphics-memory "$pick"
+}
+uma_set() { # runs in a terminal, sudo asks for the password there
+    local size answer
+    size=$(uma_size "$1")
+    [[ -n $UMA && $1 =~ ^[0-9]+$ && -n $size ]] || { echo "No such option."; return 1; }
+    echo "Graphics memory: $(gb "$(uma_live)") now, $(gb "$size") after a reboot."
+    if echo "$1" | sudo tee "$UMA" >/dev/null && [[ $(cat "$UMA") == "$1" ]]; then
+        read -rp "Saved. Reboot now? [y/N] " answer
+        [[ ${answer,,} == y* ]] && systemctl reboot
+    else
+        read -rp "Not changed. Press Enter to close. " answer
+        return 1
+    fi
+}
+
 # --- main menu
 sensor() { cat /sys/class/hwmon/*/name 2>/dev/null | grep -qx "$1" && cat "$(dirname "$(grep -lx "$1" /sys/class/hwmon/*/name | head -1)")/$2" 2>/dev/null; }
 battery() { # what the battery gives or takes, and for how long
@@ -208,12 +251,23 @@ battery() { # what the battery gives or takes, and for how long
         return
     done
 }
+cpu_usage() { # percent over a fifth of a second
+    local a b
+    read -r _ a < /proc/stat; sleep 0.2; read -r _ b < /proc/stat
+    awk -v a="$a" -v b="$b" 'BEGIN { split(a, x); n = split(b, y); for (i = 1; i <= 8 && i <= n; i++) all += y[i] - x[i]
+        idle = y[4] + y[5] - x[4] - x[5]; printf "%d%%", (all > 0 ? (all - idle) * 100 / all + 0.5 : 0) }'
+}
+usage() {
+    awk '/^MemTotal/ { t = $2 } /^MemAvailable/ { a = $2 } END { printf "Memory %.1f of %.0f GB", (t - a) / 1048576, t / 1048576 }' /proc/meminfo
+    df -B1 --output=used,size / | awk 'NR == 2 { printf "   Storage %.0f of %.0f GB\n", $1 / 1073741824, $2 / 1073741824 }'
+}
 stats() {
     local t f1 f2 w line=""
-    t=$(sensor k10temp temp1_input) && line="CPU $(( t / 1000 ))°C"
+    t=$(sensor k10temp temp1_input) && line="CPU $(cpu_usage)   $(( t / 1000 ))°C"
     f1=$(sensor asus fan1_input) && f2=$(sensor asus fan2_input) && line+="   Fans $f1 / $f2 rpm"
     w=$(sensor amdgpu power1_average) && line+="   Chip $(( w / 1000000 )) W"
     echo "$line"
+    usage
     battery
 }
 main_rows() {
@@ -223,6 +277,7 @@ main_rows() {
     [[ -n $(light_get) ]] && emit light "Brightness       $(light_get)%"
     emit night "Night light      $(night_label "$(night_get)")"
     [[ -n $(kbd_get) ]] && emit kbd "Keyboard light   $(kbd_label "$(kbd_get)")"
+    [[ -n $UMA ]] && emit uma "Graphics memory  $(uma_label)"
     emit touchpad "Touchpad speed   $(speed_get touchpad)"
     emit mouse "Mouse speed      $(speed_get mouse)"
     emit sleep "Sleep and lid    $("$THEME_DIR/bin/sleep-settings" label)"
@@ -232,13 +287,14 @@ main_rows() {
 menu() { # comes back after each change, Escape closes it
     local again=("$@") key
     while :; do
-        key=$(choose "laptop" main_rows "${again[@]}" -mesg "$(stats)" -theme-str 'window { width: 30em; } listview { lines: 9; }')
+        key=$(choose "laptop" main_rows "${again[@]}" -mesg "$(stats)" -theme-str 'window { width: 30em; } listview { lines: 10; }')
         case $key in
             power)   "$THEME_DIR/bin/power-presets" menu "${submenu[@]}" ;;
             refresh) refresh_menu ;;
             night)   night_menu "${submenu[@]}" ;;
             light)   light_slider ;;
             kbd)     kbd_menu ;;
+            uma)     uma_menu ;;
             touchpad|mouse) speed_menu "$key" ;;
             sleep)   "$THEME_DIR/bin/sleep-settings" menu "${submenu[@]}" ;;
             charge)  "$THEME_DIR/bin/charge-limit" menu "${submenu[@]}" ;;
@@ -259,6 +315,7 @@ case ${1:-menu} in
     keyboard)
         [[ -n ${2:-} ]] || { kbd_get; exit; }
         [[ $2 == off ]] && kbd set 0 || kbd set "$2" ;;
+    graphics-memory) uma_set "${2:-}" ;;
     preview-light) light_preview "${2:-}" ;;
     preview) night_preview "${*:2}" ;;
     restore) # at login

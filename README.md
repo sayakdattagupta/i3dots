@@ -35,13 +35,15 @@ optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), redshift (n
 - the login screen can be themed with `~/.config/theme/bin/sddm-install` (needs sudo)
 
 ### bar
-- `BAR_MODULES` in theme.conf sets what is shown on the right and in which order (`cpu` and `filesystem` are also available)
+- `BAR_MODULES` in theme.conf sets what is shown on the right and in which order (`cpu`, `memory` and `filesystem` are also available)
 - click the wi-fi name to switch, join or forget networks
 - click the bluetooth symbol to connect, pair or forget devices, connected ones show their battery if they report it
 
 ### laptop menu
-- click the battery, press `alt+shift+p` or the armoury crate key: power preset, refresh rate, brightness, night light, keyboard light, touchpad and mouse speed, sleep and lid, and charge limit
+- the top shows cpu, memory, storage, fans, power use and battery
+- click the battery, press `alt+shift+p` or the armoury crate key: power preset, refresh rate, brightness, night light, keyboard light, graphics memory, touchpad and mouse speed, sleep and lid, and charge limit
 - `alt+shift+n` opens the night light directly, its warmth slider previews live and also sets how warm auto gets, `NIGHT_START` and `NIGHT_END` in theme.conf set the hours for auto
+- graphics memory sets how much ram an amd apu reserves for graphics, like the tuning tab in amd adrenalin. it asks for your sudo password, works after a reboot and is shared with windows. shut windows down fully before changing it, not hibernated
 
 ### sleep and lid
 - in the laptop menu. screen off, sleep and what shutting the lid does are set separately for plugged in and on battery

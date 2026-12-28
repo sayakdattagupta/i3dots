@@ -100,7 +100,7 @@ for a in /sys/class/power_supply/{AC,ADP,ACAD}*; do
     if [[ -e $a ]]; then adapter=$(basename "$a"); break; fi
 done
 modules_right=""
-for m in ${BAR_MODULES:-pulseaudio memory network bluetooth battery tray power}; do
+for m in ${BAR_MODULES:-pulseaudio network bluetooth battery tray power}; do
     [[ $m == battery && -z $battery ]] && continue
     [[ $m == bluetooth && -z $(ls /sys/class/bluetooth 2>/dev/null) ]] && continue
     modules_right+="$m "
