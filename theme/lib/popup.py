@@ -24,6 +24,7 @@ class Popup(tk.Tk):
     def __init__(self, name, width):
         super().__init__(className=name)
         self.closed = False
+        self.results = queue.SimpleQueue()
         self.withdraw()
         self.overrideredirect(True)
         self.pointer = self.winfo_pointerx()
@@ -38,6 +39,7 @@ class Popup(tk.Tk):
         tk.Frame(self.body, bg=T["bg"], width=self.inner, height=0).pack()
         self.bind_all("<Escape>", lambda e: self.close())
         self.bind_all("<ButtonPress>", self._outside, add="+")
+        self.poll()
 
     def show(self):
         self.place_window()
@@ -75,7 +77,26 @@ class Popup(tk.Tk):
         self.closed = True
         for job in self.tk.splitlist(self.tk.call("after", "info")):
             self.after_cancel(job)
-        self.destroy()
+        self.grab_release()
+        self.withdraw()
+        self.after(1, self.destroy)   # not right now: the click that got us here is still being handled
+
+    # --- work in the background, so a slow answer never freezes the window
+    def task(self, work, done):
+        def run():
+            try:
+                self.results.put((done, work()))
+            except Exception:   # a tool that is missing or too slow: treat it as no answer
+                self.results.put((done, None))
+        threading.Thread(target=run, daemon=True).start()
+
+    def poll(self):
+        while not self.results.empty():
+            done, result = self.results.get()
+            done(result)
+            if self.closed:
+                return
+        self.after(30, self.poll)
 
     def fit(self, text, width, font=None):
         """Shortens text with .. so it fits into width pixels."""
@@ -103,10 +124,10 @@ class Popup(tk.Tk):
 class Slider(tk.Canvas):
     """Drag, click anywhere on it, or scroll. Calls command(value) with 0 to 100."""
 
-    def __init__(self, parent, width, command, step=5):
+    def __init__(self, parent, width, command, step=5, released=None):
         self.knob_w, self.knob_h, self.line = px(10), px(20), px(6)
         super().__init__(parent, width=width, height=self.knob_h + px(4), bg=T["bg"], highlightthickness=0, bd=0)
-        self.w, self.command, self.step = width, command, step
+        self.w, self.command, self.step, self.released = width, command, step, released
         self.value, self.dim, self.dragging = 0, False, False
         self.track = self.create_rectangle(0, 0, 0, 0, width=0, fill=T["overlay"])
         self.fill = self.create_rectangle(0, 0, 0, 0, width=0)
@@ -144,6 +165,8 @@ class Slider(tk.Canvas):
 
     def nudge(self, amount):
         self._set(self.value + amount)
+        if self.released:
+            self.released(self.value)
 
     def _at(self, event):
         self._set((event.x - self.knob_w / 2) / (self.w - self.knob_w) * 100)
@@ -158,6 +181,54 @@ class Slider(tk.Canvas):
 
     def _release(self, event):
         self.dragging = False
+        if self.released:
+            self.released(self.value)
+
+
+class Sender:
+    """Runs one command at a time, always with the newest value, so dragging a slider stays smooth."""
+
+    def __init__(self, popup, command):
+        self.popup, self.command, self.waiting, self.running = popup, command, None, None
+
+    def send(self, value):
+        self.waiting = value
+        self._next()
+
+    def _next(self):
+        if self.running and self.running.poll() is None:
+            self.popup.after(10, self._next)
+        elif self.waiting is not None:
+            self.running = subprocess.Popen(self.command(self.waiting), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.waiting = None
+            self.popup.after(10, self._next)
+
+    def busy(self):
+        return self.waiting is not None or (self.running is not None and self.running.poll() is None)
+
+    def finish(self):
+        """Before closing: the last bit of a drag may still be waiting."""
+        if self.running:
+            self.running.wait()
+        if self.waiting is not None:
+            subprocess.run(self.command(self.waiting), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.waiting = None
+
+
+class Choices(tk.Frame):
+    """A few options next to each other, the chosen one is filled."""
+
+    def __init__(self, popup, parent, options, chosen, command):
+        super().__init__(parent, bg=T["surface"])
+        for value, text in options:
+            on = value == chosen
+            w = tk.Label(self, text=f" {text} ", font=popup.font, bd=0, padx=px(4), pady=px(2),
+                         bg=T["accent"] if on else T["surface"], fg=T["on_accent"] if on else T["fg"])
+            w.pack(side="left")
+            if not on:
+                w.bind("<Enter>", lambda e, w=w: w.configure(bg=T["overlay"]))
+                w.bind("<Leave>", lambda e, w=w: w.configure(bg=T["surface"]))
+                w.bind("<Button-1>", lambda e, v=value: command(v))
 
 
 class Switch(tk.Canvas):
@@ -188,29 +259,10 @@ class ListPopup(Popup):
         self.status, self.failed, self.busy = "", False, None
         self.typing = False           # a text field is open: do not rebuild under your fingers
         self.loading = False
-        self.results = queue.SimpleQueue()
         self.bind_all("<Button-4>", lambda e: self.scroll(-1))
         self.bind_all("<Button-5>", lambda e: self.scroll(1))
         self.build()
-        self.poll()
         self.tick()
-
-    # --- work in the background, so a slow answer never freezes the window
-    def task(self, work, done):
-        def run():
-            try:
-                self.results.put((done, work()))
-            except Exception:   # a tool that is missing or too slow: treat it as no answer
-                self.results.put((done, None))
-        threading.Thread(target=run, daemon=True).start()
-
-    def poll(self):
-        while not self.results.empty():
-            done, result = self.results.get()
-            done(result)
-            if self.closed:
-                return
-        self.after(30, self.poll)
 
     def tick(self):
         self.reload()

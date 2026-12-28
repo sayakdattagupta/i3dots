@@ -17,7 +17,7 @@ brightnessctl<br>
 libnotify<br>
 ttf-jetbrains-mono-nerd (on arch)
 
-optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), tk (sound, wi-fi and bluetooth menus), redshift (night light), xorg-xset + xss-lock (sleep settings), xorg-xinput (touchpad and mouse speed in the menu), libpulse (volume keys and sound menu), dex, nm-applet, pavucontrol (mixer), xorg-xsetroot, neovim + xclip, sddm, fastfetch
+optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), tk (sound, wi-fi, bluetooth and battery menus), redshift (night light), xorg-xset + xss-lock (sleep settings), xorg-xinput (touchpad and mouse speed in the menu), libpulse (volume keys and sound menu), dex, nm-applet, pavucontrol (mixer), xorg-xsetroot, neovim + xclip, sddm, fastfetch
 
 ### instructions
 - install all dependencies and clone this repository
@@ -39,11 +39,12 @@ optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), tk (sound, 
 - click the volume for the sound menu: volume, microphone and app sliders, output and input devices, mute. middle click mutes, right click opens the mixer, scrolling changes the volume
 - click the wi-fi name to switch, join or forget networks (`···` next to a saved one)
 - click the bluetooth symbol to connect, pair or forget devices, connected ones show their battery if they report it
-- these three are small windows made with `tk`. without it the wi-fi and bluetooth menus use rofi and the volume opens the mixer
+- click the battery for quick settings: brightness, night light, power preset, refresh rate, keyboard light and keep awake. right click it for the full laptop menu
+- these are small windows made with `tk`. without it the wi-fi, bluetooth and battery menus use rofi and the volume opens the mixer
 
 ### laptop menu
 - the top shows cpu, memory, storage, fans, power use and battery
-- click the battery, press `alt+shift+p` or the armoury crate key: power preset, refresh rate, brightness, night light, keyboard light, graphics memory, touchpad and mouse speed, sleep and lid, and charge limit
+- right click the battery, press `alt+shift+p` or the armoury crate key, or pick `all settings` in the quick settings: power preset, refresh rate, brightness, night light, keyboard light, graphics memory, touchpad and mouse speed, sleep and lid, and charge limit
 - `alt+shift+n` opens the night light directly, its warmth slider previews live and also sets how warm auto gets, `NIGHT_START` and `NIGHT_END` in theme.conf set the hours for auto
 - graphics memory sets how much ram an amd apu reserves for graphics, like the tuning tab in amd adrenalin. it asks for your sudo password, works after a reboot and is shared with windows. shut windows down fully before changing it, not hibernated
 
@@ -64,7 +65,7 @@ optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), tk (sound, 
 
 ### battery charge limit
 - run `~/.config/theme/bin/charge-limit-install` once (needs sudo), it restores the limit at every boot
-- click the battery in the bar and pick charge limit to change it, turn it off, or charge to 100% once
+- open the laptop menu and pick charge limit to change it, turn it off, or charge to 100% once
 - or set `CHARGE_LIMIT` in theme.conf (`20` to `100`, or `off`) and run `apply.sh`
 
 ### touchpad and mouse

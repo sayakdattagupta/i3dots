@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Sound popup for the bar: volume, microphone, devices and apps."""
-import fcntl
 import json
 import os
 import subprocess
@@ -9,7 +8,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 sys.dont_write_bytecode = True
 try:
-    from popup import Popup, Slider, T, px, tk
+    from popup import Popup, Sender, Slider, T, only_one, px, tk
 except ImportError:
     subprocess.run(["notify-send", "-a", "theme", "Sound", "The sound menu needs the tk package. Opening the mixer instead."])
     os.execvp("pavucontrol", ["pavucontrol"])
@@ -43,7 +42,7 @@ class Line:
     def __init__(self, menu, kind, icons):
         self.menu, self.kind, self.icons = menu, kind, icons
         self.target, self.muted = None, False
-        self.waiting, self.running = None, None
+        self.sender = Sender(menu, lambda value: ["pactl", f"set-{self.kind}-volume", self.target, f"{value}%"])
         row = tk.Frame(menu.body, bg=T["bg"])
         row.pack(fill="x", pady=(px(4), px(4)))
         icon_w = max(menu.font.measure(i) for i in icons) + px(16)
@@ -60,7 +59,7 @@ class Line:
 
     def show(self, item, target):
         self.target, self.muted = target, item["mute"]
-        if self.waiting is None and not self.slider.dragging:
+        if not self.sender.busy() and not self.slider.dragging:
             self.slider.show(volume(item), self.muted)
             self.text(volume(item))
 
@@ -73,17 +72,7 @@ class Line:
         if self.muted:
             self.toggle()
         self.text(value)
-        self.waiting = value
-        self.send()
-
-    def send(self):
-        """One pactl at a time, always with the newest value, so dragging stays smooth."""
-        if self.running and self.running.poll() is None:
-            self.menu.after(10, self.send)
-        elif self.waiting is not None:
-            self.running = subprocess.Popen(["pactl", f"set-{self.kind}-volume", self.target, f"{self.waiting}%"])
-            self.waiting = None
-            self.menu.after(10, self.send)
+        self.sender.send(value)
 
     def toggle(self):
         self.muted = not self.muted
@@ -179,19 +168,13 @@ class SoundMenu(Popup):
         self.close()
 
     def close(self):
-        for line in self.lines.values():   # the last bit of a drag may still be waiting
-            if line.waiting is not None:
-                pactl(f"set-{line.kind}-volume", line.target, f"{line.waiting}%")
-                line.waiting = None
+        for line in self.lines.values():
+            line.sender.finish()
         self.watch.terminate()
         super().close()
 
 
-lock = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "sound-menu.lock"), "w")
-try:
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except OSError:
-    sys.exit()   # already open
+lock = only_one("sound-menu")
 menu = SoundMenu()
 menu.show()
 menu.mainloop()

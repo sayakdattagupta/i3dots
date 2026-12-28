@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: sleep-settings [menu [rofi args] | label | start]
+# usage: sleep-settings [menu [rofi args] | label | start | awake [on|off]]
 #   start  runs the helper that turns the screen off, sleeps and reacts to the lid
 THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 CONF="$HOME/.config/laptop-sleep.conf"
@@ -129,6 +129,14 @@ start() {
 }
 reload() { local pid; if pid=$(running); then kill -HUP "$pid"; else start; fi; }
 
+awake() { # awake [on|off]: without a value, print it
+    case ${1:-} in
+        on)  touch "$AWAKE"; reload ;;
+        off) rm -f "$AWAKE"; reload ;;
+        *)   command -v xset >/dev/null || return 0; [[ -e $AWAKE ]] && echo on || echo off ;;
+    esac
+}
+
 # ---------------------------------------------------------------- menu
 time_label() { case $1 in 0) echo "Never" ;; other) echo "Other…" ;; *) (( $1 % 60 == 0 )) && echo "$(( $1 / 60 )) h" || echo "$1 min" ;; esac; }
 lid_label()  { case $1 in sleep) echo "Sleep" ;; screen) echo "Screen off, keep running" ;; nothing) echo "Do nothing" ;; esac; }
@@ -174,7 +182,7 @@ menu() {
         key=$(choose "sleep and lid" rows "${again[@]}" -theme-str 'window { width: 32em; } listview { lines: 9; }')
         again=("${submenu[@]}")
         case $key in
-            awake)      if [[ -e $AWAKE ]]; then rm -f "$AWAKE"; else touch "$AWAKE"; fi; reload ;;
+            awake)      [[ -e $AWAKE ]] && awake off || awake on ;;
             *_screen)   pick "screen off after" "$key" time_label 1 2 3 5 10 15 30 0 other ;;
             *_sleep)    pick "sleep after" "$key" time_label 5 10 15 30 45 60 120 0 other ;;
             *_lid)      pick "lid shut" "$key" lid_label sleep screen nothing ;;
@@ -189,6 +197,7 @@ case ${1:-menu} in
     menu)   title="Sleep"; source "$THEME_DIR/lib/menu.sh"; menu "${@:2}" ;;
     label)  summary ;;
     start)  start ;;
+    awake)  awake "${2:-}" ;;
     helper) helper ;;
     *) sed -n '2s/^# //p' "$0" >&2; exit 1 ;;
 esac

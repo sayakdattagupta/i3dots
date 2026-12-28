@@ -64,7 +64,8 @@ night_stop() {
 night_set() {
     local conf="${XDG_RUNTIME_DIR:-/tmp}/laptop-menu-redshift.conf" day=$1 night=$1
     night_stop
-    [[ $1 != off ]] || return 0
+    # when it stops, redshift goes back to the colours it started with, which can be a tint from the slider
+    [[ $1 != off ]] || { redshift -m randr -x >/dev/null 2>&1; return 0; }
     [[ $1 == auto ]] && { day=6500; night=$(night_warmth); }
     cat > "$conf" <<CONF
 [redshift]
@@ -183,6 +184,20 @@ speed_menu() { # stays open, so you can feel each step
     done
 }
 
+night_change() { # night_change <off|on|preview|warmth in K>: for battery-popup
+    local now; now=$(night_get)
+    case $1 in
+        off) [[ $now == off ]] || { remember night_before "$now"; night_set off; remember night off; } ;;
+        on)  [[ $now == off ]] || return 0
+             now=$(recall night_before); now=${now:-$(night_warmth)}; night_set "$now"; remember night "$now" ;;
+        preview) # while dragging. A hard kill leaves the colour as it is, so nothing flashes
+            pkill -KILL -u "$UID" -x redshift; redshift -m randr -P -O "$2" >/dev/null 2>&1 ;;
+        *)   [[ $1 =~ ^[1-6][0-9]{3}$ ]] || return 1
+             remember warmth "$1"; [[ $now == auto ]] || now=$1
+             night_set "$now"; remember night "$now" ;;
+    esac
+}
+
 # --- keyboard light
 kbd()       { brightnessctl -q -d '*::kbd_backlight' "$@" 2>/dev/null; }
 kbd_get()   { brightnessctl -d '*::kbd_backlight' get 2>/dev/null; }
@@ -246,7 +261,8 @@ battery() { # what the battery gives or takes, and for how long
                 if (f > 0) printf "Battery %d%%", e / f * 100 + 0.5; else printf "Battery"
                 if (s == "Discharging" && p > 0) printf "   Using %.1f W   %s left", p / 1e6, hm(e / p)
                 else if (s == "Charging" && p > 0) printf "   Charging at %.1f W", p / 1e6
-                else printf "   Not in use"
+                else if (s == "Discharging") printf "   On battery"   # just unplugged, no reading yet
+                else printf "   Plugged-in"
                 print "" }'
         return
     done
@@ -304,6 +320,18 @@ menu() { # comes back after each change, Escape closes it
     done
 }
 
+state() { # everything battery-popup shows, one "name=value" per line
+    local out mode now rates
+    read -r out mode now rates <<< "$(screen)"
+    echo "battery=$(battery)"
+    echo "brightness=$(light_get)"
+    echo "rate=$now"; echo "rates=$rates"
+    if command -v redshift >/dev/null; then echo "night=$(night_get)"; echo "warmth=$(n=$(night_get); [[ $n =~ ^[0-9]+$ ]] && echo "$n" || night_warmth)"; fi
+    echo "keyboard=$(kbd_get)"; echo "keyboard_max=$(brightnessctl -d '*::kbd_backlight' max 2>/dev/null)"
+    "$THEME_DIR/bin/power-presets" list
+    echo "awake=$("$THEME_DIR/bin/sleep-settings" awake)"
+}
+
 case ${1:-menu} in
     menu)    menu "${@:2}" ;;
     night)   night_menu ;;
@@ -315,6 +343,8 @@ case ${1:-menu} in
     keyboard)
         [[ -n ${2:-} ]] || { kbd_get; exit; }
         [[ $2 == off ]] && kbd set 0 || kbd set "$2" ;;
+    state)   state ;;
+    night-light) night_change "${2:-}" "${3:-}" ;;
     graphics-memory) uma_set "${2:-}" ;;
     preview-light) light_preview "${2:-}" ;;
     preview) night_preview "${*:2}" ;;

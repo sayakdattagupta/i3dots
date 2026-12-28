@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: power-presets [menu [rofi args] | current | label | apply <name>]
+# usage: power-presets [menu [rofi args] | current | label | list | apply <name>]
 THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 title="Power"
 source "$THEME_DIR/lib/menu.sh"
@@ -205,6 +205,9 @@ case ${1:-menu} in
     menu)    menu "${@:2}" ;;
     current) current ;;
     label)   label ;;
+    list)    # for battery-popup: nothing until it is set up
+        [[ -x $HELPER ]] || exit 0
+        echo "preset=$(label)"; for n in "${FIXED[@]}"; do echo "presets=$n"; done; own | sed 's/^/presets=/' ;;
     apply)   apply "${2:-}" ;;
     *) sed -n '2s/^# //p' "$0" >&2; exit 1 ;;
 esac

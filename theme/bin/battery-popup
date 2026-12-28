@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Quick settings for the bar. laptop-menu does the actual work and has all the other settings."""
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
+sys.dont_write_bytecode = True
+LAPTOP = os.path.join(HERE, "laptop-menu")
+try:
+    from popup import Choices, Popup, Sender, Slider, Switch, T, only_one, output, px, tk
+except ImportError:
+    os.execv(LAPTOP, ["laptop-menu"])
+
+COOL, WARM = 6250, 1750   # the ends of the warmth slider, in kelvin
+
+
+class BatteryPopup(Popup):
+    def __init__(self):
+        super().__init__("battery-popup", 390)
+        self.state, self.shown, self.loading, self.busy, self.error = None, None, False, None, ""
+        self.light = self.warmth = None
+        self.set_light = Sender(self, lambda v: ["brightnessctl", "-q", "-c", "backlight", "set", f"{v}%"])
+        self.set_warmth = Sender(self, lambda args: [LAPTOP, "night-light", *args])
+        self.label(self.body, "…", "fg_dim").pack()
+        self.tick()
+
+    def tick(self):
+        self.reload()
+        self.after(2000, self.tick)
+
+    def reload(self):
+        if not self.loading:
+            self.loading = True
+            self.task(self.load, self.loaded)
+
+    def load(self):
+        state = {"presets": []}
+        for line in output(LAPTOP, "state").splitlines():
+            name, _, value = line.partition("=")
+            if name == "presets":
+                state["presets"].append(value)
+            else:
+                state[name] = value
+        return state
+
+    def loaded(self, state):
+        self.loading = False
+        if state is None or "battery" not in state or self.moving():
+            return
+        self.state = state
+        # the battery line and the sliders change all the time, the rest only now and then
+        fixed = {k: v for k, v in state.items() if k not in ("battery", "brightness", "warmth")}
+        if fixed != self.shown:
+            self.shown = fixed
+            self.build()
+        self.update_values()
+
+    def moving(self):
+        return any(s and s.dragging for s in (self.light, self.warmth)) or self.set_light.busy() or self.set_warmth.busy()
+
+    def run(self, key, *command):
+        """Runs a setting in the background. Anything it prints when it fails is shown."""
+        if self.busy is not None:
+            return
+        self.busy, self.error = key, ""
+
+        def work():
+            with tempfile.TemporaryFile("w+") as err:
+                code = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                      env={**os.environ, "POPUP_PID": str(os.getpid())}).returncode
+                err.seek(0)
+                return code, err.read().strip()
+
+        def done(result):
+            code, text = result or (1, "")
+            self.busy, self.shown = None, None   # draw again
+            self.error = (text.splitlines() or ["That did not work"])[-1] if code else ""
+            self.reload()
+        self.task(work, done)
+
+    # --- drawing
+    def line(self, text, gap=10):
+        row = tk.Frame(self.body, bg=T["bg"])
+        row.pack(fill="x", pady=(px(gap), px(2)))
+        left = self.label(row, text, "fg_dim")
+        left.pack(side="left")
+        return row, left
+
+    def build(self):
+        s = self.state
+        for child in self.body.winfo_children()[1:]:
+            child.destroy()
+        row, self.battery = self.line("", 0)
+        self.battery.configure(fg=T["fg"])
+        self.power = self.label(row, "", "fg_dim")
+        self.power.pack(side="right")
+        self.left = self.label(self.body, "", "fg_dim", anchor="e")
+        self.light = self.warmth = None
+        if s.get("brightness"):
+            row, _ = self.line("Brightness", 12)
+            self.percent = self.label(row, "", "fg_dim")
+            self.percent.pack(side="right")
+            self.light = Slider(self.body, self.inner, self.move_light)
+            self.light.pack(pady=(px(2), 0))
+        if s.get("night"):
+            on = s["night"] != "off"
+            row, _ = self.line("Night light", 12)
+            Switch(row, on, lambda to="off" if on else "on": self.run("night", LAPTOP, "night-light", to)).pack(side="right")
+            self.kelvin = self.label(row, "", "fg_dim")
+            self.kelvin.pack(side="right", padx=(0, px(10)))
+            self.warmth = Slider(self.body, self.inner, self.move_warmth, released=self.keep_warmth)
+            self.warmth.pack(pady=(px(2), 0))
+        if s["presets"]:
+            self.line("Power preset", 12)
+            now, _, note = s.get("preset", "").partition(", ")
+            for name in s["presets"]:
+                chosen = name == now
+                text = ("● " if chosen else "○ ") + name + (f" ({note})" if chosen and note else "") + (" …" if self.busy == name else "")
+                self.button(self.body, self.fit(text, self.inner), lambda n=name: self.preset(n), "accent" if chosen else "fg",
+                            anchor="w").pack(fill="x", ipady=px(3))
+        if len(s.get("rates", "").split()) > 1:
+            row, _ = self.line("Refresh rate", 12)
+            rates = sorted(s["rates"].split(), key=float)
+            Choices(self, row, [(r, f"{float(r):.0f} Hz") for r in rates], s.get("rate"),
+                    lambda r: self.run("rate", LAPTOP, "refresh", r)).pack(side="right")
+        if s.get("keyboard_max", "").isdigit():
+            row, _ = self.line("Keyboard light", 8)
+            top = int(s["keyboard_max"])
+            names = ["Off", "Low", "Mid", "High"] if top == 3 else [str(i) for i in range(top + 1)]
+            Choices(self, row, [(str(i), n) for i, n in enumerate(names)], s.get("keyboard"),
+                    lambda v: self.run("keyboard", LAPTOP, "keyboard", v)).pack(side="right")
+        if s.get("awake"):
+            on = s["awake"] == "on"
+            row, _ = self.line("Keep awake", 8)
+            Switch(row, on, lambda to="off" if on else "on": self.run("awake", os.path.join(HERE, "sleep-settings"), "awake", to)).pack(side="right")
+        if self.error:
+            tk.Label(self.body, text=self.error, bg=T["bg"], fg=T["urgent"], font=self.font, bd=0, anchor="w", justify="left",
+                     wraplength=self.inner).pack(fill="x", pady=(px(10), 0))
+        self.button(self.body, "All settings", self.everything, "fg_dim", anchor="w").pack(fill="x", pady=(px(12), 0), ipady=px(3))
+
+    def update_values(self):
+        s = self.state
+        parts = [p.strip() for p in s["battery"].split("   ")] + ["", ""]
+        self.battery.configure(text=parts[0])
+        self.power.configure(text=parts[1])
+        if parts[2]:
+            self.left.configure(text=parts[2])
+            self.left.pack(fill="x", after=self.battery.master)
+        else:
+            self.left.pack_forget()
+        if self.light:
+            self.light.show(int(s["brightness"]))
+            self.percent.configure(text=f"{s['brightness']}%")
+        if self.warmth:
+            k = int(s["warmth"])
+            self.warmth.show(round((COOL - k) / (COOL - WARM) * 100), s["night"] == "off")
+            self.kelvin.configure(text={"off": "", "auto": "auto"}.get(s["night"], f"{k}K"))
+        self.place_window()
+
+    # --- actions
+    def move_light(self, value):
+        value = max(value, 5)   # 0 would be a black screen
+        self.percent.configure(text=f"{value}%")
+        self.set_light.send(value)
+
+    def to_kelvin(self, value):
+        return round((COOL - value / 100 * (COOL - WARM)) / 50) * 50
+
+    def move_warmth(self, value):
+        self.kelvin.configure(text=f"{self.to_kelvin(value)}K")
+        self.set_warmth.send(("preview", str(self.to_kelvin(value))))
+
+    def keep_warmth(self, value):
+        self.shown = None   # it may have switched the night light on
+        self.set_warmth.send((str(self.to_kelvin(value)),))
+
+    def preset(self, name):
+        self.run(name, os.path.join(HERE, "power-presets"), "apply", name)
+        self.build()
+        self.update_values()
+
+    def everything(self):
+        self.close()
+        subprocess.Popen([LAPTOP], start_new_session=True)
+
+    def close(self):
+        if self.warmth and self.warmth.dragging:   # closed in the middle of a drag: keep what you see
+            self.keep_warmth(self.warmth.value)
+        self.set_light.finish()
+        self.set_warmth.finish()
+        super().close()
+
+
+lock = only_one("battery-popup")
+popup = BatteryPopup()
+popup.show()
+popup.mainloop()

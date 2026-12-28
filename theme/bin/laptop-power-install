@@ -32,4 +32,4 @@ sudo systemctl enable laptop-power.service
 sudo -k   # forget the password, to test what the menu will really get
 "$THEME_DIR/bin/power-presets" apply "$("$THEME_DIR/bin/power-presets" current)" \
     || { echo "laptop-power-install: the preset could not be applied, see the message above" >&2; exit 1; }
-echo "Power presets are ready: click the battery in the bar, then Power preset."
+echo "Power presets are ready: click the battery in the bar."

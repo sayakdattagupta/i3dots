@@ -15,4 +15,4 @@ echo "$limit" | sudo install -m644 -o "$user" /dev/stdin /var/lib/battery-charge
 sudo systemctl daemon-reload
 sudo systemctl enable battery-charge-limit.service
 sudo systemctl restart battery-charge-limit.service
-echo "Charge limit set to $limit%. Change it by clicking the battery in the bar."
+echo "Charge limit set to $limit%. Change it in the laptop menu, right click the battery in the bar."
