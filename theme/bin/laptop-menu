@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: laptop-menu [menu [rofi args] | night | restore]
+# usage: laptop-menu [menu [rofi args] | night | restore | refresh [low|<rate>] | keyboard [off|<level>]]
 THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 title="Laptop"
 source "$THEME_DIR/theme.conf"
@@ -12,23 +12,6 @@ remember() {
     sed -i "/^$1=/d" "$STATE_FILE"; echo "$1=$2" >> "$STATE_FILE"
 }
 mark() { [[ $1 == "$2" ]] && echo "  (current)"; }
-
-# --- power mode, through power-profiles-daemon
-PPD=(org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile)
-power_get()   { busctl --system get-property "${PPD[@]}" 2>/dev/null | sed -n 's/^s "\(.*\)"$/\1/p'; }
-power_label() {
-    case $1 in power-saver) echo "Quiet" ;; balanced) echo "Balanced" ;; performance) echo "Performance" ;; *) echo "not set up" ;; esac
-}
-power_rows() {
-    local now p; now=$(power_get)
-    for p in power-saver balanced performance; do emit "$p" "$(power_label "$p")$(mark "$p" "$now")"; done
-}
-power_menu() {
-    local pick
-    [[ -n $(power_get) ]] || { say "Power modes need power-profiles-daemon, see the README"; return; }
-    pick=$(choose "power mode" power_rows "${submenu[@]}" -theme-str 'listview { lines: 3; }')
-    [[ -z $pick ]] || busctl --system set-property "${PPD[@]}" s "$pick" 2>/dev/null || say "Could not change the power mode"
-}
 
 # --- refresh rate of the built-in screen
 screen() { # "<output> <mode> <current rate> <rate>..."
@@ -60,16 +43,25 @@ night_get()   { local n; n=$(recall night); echo "${n:-off}"; }
 night_label() {
     case $1 in
         4500) echo "Soft" ;; 3700) echo "Warm" ;; 2800) echo "Very warm" ;;
-        auto) echo "Auto, $NIGHT_START to $NIGHT_END" ;; *) echo "Off" ;;
+        auto) echo "Auto, $NIGHT_START to $NIGHT_END" ;; off) echo "Off" ;; *) echo "Custom, ${1}K" ;;
     esac
 }
-night_rows() { local n now; now=$(night_get); for n in off 4500 3700 2800 auto; do emit "$n" "$(night_label "$n")$(mark "$n" "$now")"; done; }
-night_set() {
-    local conf="${XDG_RUNTIME_DIR:-/tmp}/laptop-menu-redshift.conf" day=$1 night=$1
+night_warmth() { local w; w=$(recall warmth); echo "${w:-3700}"; }   # what the slider was last set to, also used by auto
+night_rows() {
+    local n now; now=$(night_get)
+    for n in off 4500 3700 2800 auto; do emit "$n" "$(night_label "$n")$(mark "$n" "$now")"; done
+    [[ $now =~ ^(off|4500|3700|2800|auto)$ ]] || emit "$now" "$(night_label "$now")  (current)"
+    emit slider "Warmth slider…"
+}
+night_stop() {
     pkill -u "$UID" -x redshift
     while pgrep -u "$UID" -x redshift >/dev/null; do sleep 0.05; done
+}
+night_set() {
+    local conf="${XDG_RUNTIME_DIR:-/tmp}/laptop-menu-redshift.conf" day=$1 night=$1
+    night_stop
     [[ $1 != off ]] || return 0
-    [[ $1 == auto ]] && { day=6500; night=3700; }
+    [[ $1 == auto ]] && { day=6500; night=$(night_warmth); }
     cat > "$conf" <<CONF
 [redshift]
 temp-day=$day
@@ -79,12 +71,50 @@ adjustment-method=randr
 dawn-time=$(date -d "$NIGHT_END 30 minutes ago" +%H:%M)-$NIGHT_END
 dusk-time=$NIGHT_START-$(date -d "$NIGHT_START 30 minutes" +%H:%M)
 CONF
-    setsid -f redshift -c "$conf" >/dev/null 2>&1
+    setsid -f redshift -P -c "$conf" >/dev/null 2>&1   # -P: replace the current tint, do not add to it
+}
+# The slider is a strip of coloured cells, cool to warm. rofi calls "laptop-menu preview" on every move.
+PREVIEW="${XDG_RUNTIME_DIR:-/tmp}/laptop-menu-preview"
+STEPS=(6250 6000 5750 5500 5250 5000 4750 4500 4250 4000 3750 3500 3250 3000 2750 2500 2250 2000 1750)
+slider_rows() { # the tiny number tells the preview which cell it is
+    printf '%s\n' "${STEPS[@]}" | awk '
+        function byte(x) { return x < 0 ? 0 : x > 255 ? 255 : int(x) }
+        { t = $1 / 100
+          printf "<span foreground=\"#ff%02x%02x\">██<span size=\"1\">%d</span></span>\n",
+                 byte(99.47 * log(t) - 161.12), t <= 19 ? 0 : byte(138.52 * log(t - 10) - 305.04), $1 }'
+}
+night_preview() { # night_preview <rofi entry>: moves can come faster than redshift, so only the newest is shown
+    [[ -e $PREVIEW && $1 =~ ([0-9]{4})(\<|$) ]] || return
+    echo "${BASH_REMATCH[1]}" > "$PREVIEW"
+    exec 9>"$PREVIEW.lock"; flock -w 2 9 || return
+    [[ -e $PREVIEW ]] && redshift -m randr -P -O "$(<"$PREVIEW")" >/dev/null 2>&1 9>&-
+}
+night_slider() {
+    local before start i at=0 pick
+    before=$(night_get); start=$(night_warmth)
+    [[ $before =~ ^[0-9]+$ ]] && start=$before
+    for i in "${!STEPS[@]}"; do (( STEPS[i] >= start )) && at=$i; done
+    night_stop; echo "$start" > "$PREVIEW"
+    [[ $before == off || $before == auto ]] || ( night_preview "$start" )   # subshell: it must give the lock back
+    pick=$(slider_rows | rofi -dmenu -markup-rows -format i -selected-row "$at" "${submenu[@]}" \
+        -on-selection-changed "$THEME_DIR/bin/laptop-menu preview {entry}" \
+        -mesg "Arrows or mouse. Enter keeps it, Escape undoes it." \
+        -kb-move-char-back "" -kb-move-char-forward "" -kb-row-left "Left" -kb-row-right "Right" \
+        -theme-str 'window { width: 40em; } mainbox { children: [ message, listview ]; } listview { columns: 19; lines: 1; spacing: 0; }' \
+        -theme-str 'element { padding: 0.35em 0; children: [ element-text ]; } element-text { horizontal-align: 0.5; }')
+    ( flock -w 2 9; rm -f "$PREVIEW" ) 9>"$PREVIEW.lock"   # wait for the last preview, ignore any later one
+    if [[ $pick =~ ^[0-9]+$ ]]; then
+        remember warmth "${STEPS[$pick]}"
+        [[ $before == auto ]] || before=${STEPS[$pick]}
+        remember night "$before"
+    fi
+    if [[ $before == off ]]; then redshift -m randr -x >/dev/null 2>&1; else night_set "$before"; fi
 }
 night_menu() {
     local pick
     command -v redshift >/dev/null || { say "Night light needs redshift, see the README"; return; }
-    pick=$(choose "night light" night_rows "$@" -theme-str 'listview { lines: 5; }')
+    pick=$(choose "night light" night_rows "$@" -theme-str 'listview { lines: 7; }')
+    [[ $pick != slider ]] || { night_slider; return; }
     [[ -n $pick ]] && night_set "$pick" && remember night "$pick"
 }
 
@@ -97,19 +127,33 @@ kbd_menu()  { local pick; pick=$(choose "keyboard light" kbd_rows "${submenu[@]}
 
 # --- main menu
 sensor() { cat /sys/class/hwmon/*/name 2>/dev/null | grep -qx "$1" && cat "$(dirname "$(grep -lx "$1" /sys/class/hwmon/*/name | head -1)")/$2" 2>/dev/null; }
+battery() { # what the battery gives or takes, and for how long
+    local b status power energy full
+    for b in /sys/class/power_supply/BAT*; do
+        status=$(cat "$b/status" 2>/dev/null); power=$(cat "$b/power_now" 2>/dev/null)
+        energy=$(cat "$b/energy_now" 2>/dev/null); full=$(cat "$b/energy_full" 2>/dev/null)
+        awk -v s="$status" -v p="${power:-0}" -v e="${energy:-0}" -v f="${full:-0}" '
+            function hm(h) { return sprintf("%dh %02dm", int(h), int((h - int(h)) * 60)) }
+            BEGIN {
+                if (f > 0) printf "Battery %d%%", e / f * 100 + 0.5; else printf "Battery"
+                if (s == "Discharging" && p > 0) printf "   Using %.1f W   %s left", p / 1e6, hm(e / p)
+                else if (s == "Charging" && p > 0) printf "   Charging at %.1f W", p / 1e6
+                else printf "   Not in use"
+                print "" }'
+        return
+    done
+}
 stats() {
     local t f1 f2 w line=""
     t=$(sensor k10temp temp1_input) && line="CPU $(( t / 1000 ))°C"
     f1=$(sensor asus fan1_input) && f2=$(sensor asus fan2_input) && line+="   Fans $f1 / $f2 rpm"
-    if grep -qx Discharging /sys/class/power_supply/BAT*/status 2>/dev/null; then
-        w=$(cat /sys/class/power_supply/BAT*/power_now 2>/dev/null | head -1)
-        [[ -n $w ]] && line+="   Using $(( w / 1000000 )) W"
-    fi
+    w=$(sensor amdgpu power1_average) && line+="   Chip $(( w / 1000000 )) W"
     echo "$line"
+    battery
 }
 main_rows() {
     local rate; read -r _ _ rate _ <<< "$(screen)"
-    emit power "Power mode       $(power_label "$(power_get)")"
+    emit power "Power preset     $("$THEME_DIR/bin/power-presets" label)"
     [[ -n $rate ]] && emit refresh "Refresh rate     $(printf '%.0f Hz' "$rate")"
     emit night "Night light      $(night_label "$(night_get)")"
     [[ -n $(kbd_get) ]] && emit kbd "Keyboard light   $(kbd_label "$(kbd_get)")"
@@ -120,7 +164,7 @@ menu() { # comes back after each change, Escape closes it
     local again=("$@")
     while :; do
         case $(choose "laptop" main_rows "${again[@]}" -mesg "$(stats)" -theme-str 'listview { lines: 5; }') in
-            power)   power_menu ;;
+            power)   "$THEME_DIR/bin/power-presets" menu "${submenu[@]}" ;;
             refresh) refresh_menu ;;
             night)   night_menu "${submenu[@]}" ;;
             kbd)     kbd_menu ;;
@@ -134,6 +178,15 @@ menu() { # comes back after each change, Escape closes it
 case ${1:-menu} in
     menu)    menu "${@:2}" ;;
     night)   night_menu ;;
+    refresh) # without a value: print the current rate
+        read -r _ _ now rates <<< "$(screen)"
+        [[ -n ${2:-} ]] || { echo "$now"; exit; }
+        want=$2; [[ $want != low ]] || want=$(tr ' ' '\n' <<< "$rates" | sort -n | head -1)
+        refresh_set "$want" && remember refresh "$want" ;;
+    keyboard)
+        [[ -n ${2:-} ]] || { kbd_get; exit; }
+        [[ $2 == off ]] && kbd set 0 || kbd set "$2" ;;
+    preview) night_preview "${*:2}" ;;
     restore) # at login
         [[ -z $(recall refresh) ]] || refresh_set "$(recall refresh)"
         [[ $(night_get) == off ]] || ! command -v redshift >/dev/null || night_set "$(night_get)" ;;

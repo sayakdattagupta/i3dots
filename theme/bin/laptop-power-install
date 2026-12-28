@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+SYS="$THEME_DIR/system"
+[[ $EUID -ne 0 ]] || { echo "laptop-power-install: run this as your own user, it calls sudo itself" >&2; exit 1; }
+user=$(id -un)
+[[ $user =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "laptop-power-install: unsupported user name" >&2; exit 1; }
+[[ -e /sys/firmware/acpi/platform_profile ]] || { echo "laptop-power-install: no power modes on this machine" >&2; exit 1; }
+
+rule=$(mktemp); trap 'rm -f "$rule"' EXIT
+# sudo follows the last rule that matches, so a general rule read later would ask for a password again.
+# The Defaults line covers that case too, for this one command only.
+cat > "$rule" <<RULE
+Cmnd_Alias LAPTOP_POWER = /usr/local/lib/laptop-power apply
+Defaults!LAPTOP_POWER !authenticate
+$user ALL=(root) NOPASSWD: LAPTOP_POWER
+RULE
+sudo visudo -cqf "$rule"
+
+sudo install -Dm755 "$SYS/laptop-power" /usr/local/lib/laptop-power
+sudo install -Dm644 "$SYS/laptop-power.service" /etc/systemd/system/laptop-power.service
+sudo install -Dm644 "$SYS/99-laptop-power.rules" /etc/udev/rules.d/99-laptop-power.rules
+sudo install -d /var/lib/laptop-power
+sudo install -Dm440 "$rule" /etc/sudoers.d/laptop-power
+if systemctl cat power-profiles-daemon.service >/dev/null 2>&1; then
+    echo "turning off power-profiles-daemon, it would overwrite the presets"
+    sudo systemctl disable --now power-profiles-daemon.service
+fi
+sudo systemctl daemon-reload
+sudo udevadm control --reload
+sudo systemctl enable laptop-power.service
+sudo -k   # forget the password, to test what the menu will really get
+"$THEME_DIR/bin/power-presets" apply "$("$THEME_DIR/bin/power-presets" current)" \
+    || { echo "laptop-power-install: the preset could not be applied, see the message above" >&2; exit 1; }
+echo "Power presets are ready: click the battery in the bar, then Power preset."

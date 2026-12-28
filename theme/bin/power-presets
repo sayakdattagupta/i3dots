@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# usage: power-presets [menu [rofi args] | current | label | apply <name>]
+THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+title="Power"
+source "$THEME_DIR/lib/menu.sh"
+HELPER=/usr/local/lib/laptop-power
+PROFILE=/sys/firmware/acpi/platform_profile
+LIMITS=/sys/class/firmware-attributes/asus-armoury/attributes
+HWMON=/sys/class/hwmon
+MINE="$HOME/.config/laptop-presets"
+ACTIVE="${XDG_STATE_HOME:-$HOME/.local/state}/laptop-preset"
+BEFORE="$ACTIVE-before"   # refresh rate and keyboard light to go back to
+FIXED=("Battery saver" Quiet Balanced Performance)
+
+QUIETER="50:0 57:8 62:15 68:23 75:28 82:38 90:54 98:80"
+MIDDLE="45:0 52:10 60:20 67:30 74:42 82:56 90:72 97:90"
+COOLER="40:10 50:22 60:35 68:50 75:62 82:75 88:88 94:100"
+FULL="30:100 40:100 50:100 60:100 70:100 80:100 90:100 100:100"
+
+is_fixed() { local f; for f in "${FIXED[@]}"; do [[ ${1,,} == "${f,,}" ]] && return 0; done; return 1; }
+file_of()  { is_fixed "$1" && echo "$THEME_DIR/presets/$1" || echo "$MINE/$1"; }
+get()      { sed -n "s/^$2=//p" "$(file_of "$1")"; }
+current()  { local n; n=$(cat "$ACTIVE" 2>/dev/null); [[ -n $n && -f $(file_of "$n") ]] && echo "$n" || echo "Balanced"; }
+own()      { local f; for f in "$MINE"/*; do [[ -f $f ]] && echo "${f##*/}"; done; }
+mark()     { [[ $1 == "$2" ]] && echo "  (current)"; }
+label() {
+    local name; name=$(current)
+    if [[ ! -x $HELPER ]]; then echo "not set up"
+    elif [[ $(cat "$PROFILE" 2>/dev/null) != "$(get "$name" mode)" ]]; then echo "$name, changed by Fn key"
+    else echo "$name"; fi
+}
+
+# Refresh rate and keyboard light need no root. A preset that changes them puts them back when you leave it.
+device() { # device <refresh|keyboard> <keep|low|off>
+    local key=$1 want=$2 before
+    before=$(sed -n "s/^$key=//p" "$BEFORE" 2>/dev/null)
+    if [[ $want == keep || -z $want ]]; then
+        [[ -n $before ]] || return 0
+        "$THEME_DIR/bin/laptop-menu" "$key" "$before"
+        sed -i "/^$key=/d" "$BEFORE"
+    else
+        [[ -n $before ]] || echo "$key=$("$THEME_DIR/bin/laptop-menu" "$key")" >> "$BEFORE"
+        "$THEME_DIR/bin/laptop-menu" "$key" "$want"
+    fi
+}
+root_part() { # what the root helper gets; an older installed helper does not know the top speed
+    if [[ ! -r $HELPER ]] || grep -q 'speed)' "$HELPER"; then grep -vE '^(refresh|keyboard)='; else grep -vE '^(refresh|keyboard|speed)='; fi
+}
+
+apply() { # apply <name>
+    local err rc
+    [[ -f $(file_of "$1") ]] || { say "No preset called $1"; return 1; }
+    [[ -x $HELPER ]] || { say "Run $THEME_DIR/bin/laptop-power-install once to set this up"; return 1; }
+    mkdir -p "${ACTIVE%/*}"
+    err=$(root_part < "$(file_of "$1")" | sudo -n "$HELPER" apply 2>&1); rc=$?
+    (( rc == 0 )) || { say "$1: ${err:-could not apply}"; echo "$1: ${err:-could not apply}" >&2; }
+    (( rc == 0 || rc == 2 )) || return 1
+    echo "$1" > "$ACTIVE"
+    device refresh "$(get "$1" refresh)"; device keyboard "$(get "$1" keyboard)"
+    return 0   # the preset itself is on, whatever the lines above said
+}
+change() { # change <name> <setting> <value>: saved and applied only if the helper accepts it
+    local new err
+    new=$(grep -v "^$2=" "$(file_of "$1")"; echo "$2=$3")
+    err=$("$THEME_DIR/system/laptop-power" check < <(grep -vE '^(refresh|keyboard)=' <<< "$new") 2>&1) || { say "Not changed. ${err}"; return 1; }
+    echo "$new" > "$(file_of "$1")"
+    apply "$1"
+}
+
+# --- how settings are shown
+mode_label()   { case $1 in quiet) echo Quiet ;; balanced) echo Balanced ;; performance) echo Performance ;; esac; }
+style_label()  { case $1 in auto) echo "Automatic" ;; performance) echo "Aggressive" ;; balance_performance) echo "Balanced" ;; balance_power) echo "Efficient" ;; power) echo "Power saving" ;; esac; }
+speed_label()  { [[ $1 == auto || -z $1 ]] && echo "No cap" || awk -v m="$1" 'BEGIN { printf "%.1f GHz\n", m / 1000 }'; }
+limits_label() { [[ $1 == auto ]] && echo "ASUS default" || echo "${1// / / } W"; }
+fan_label()    { case $1 in auto) echo "ASUS default" ;; "$QUIETER") echo "Quieter" ;; "$MIDDLE") echo "Middle" ;; "$COOLER") echo "Cooler" ;; "$FULL") echo "Full speed" ;; *) echo "Custom" ;; esac; }
+
+# pick_value <title> <current> <labeller> <value>...: prints the chosen value
+pick_value() {
+    local now=$2 labeller=$3 heading=$1; shift 3
+    local values=("$@")
+    value_rows() { local v; for v in "${values[@]}"; do emit "$v" "$("$labeller" "$v")$(mark "$v" "$now")"; done; }
+    choose "$heading" value_rows "${submenu[@]}" -theme-str "listview { lines: ${#values[@]}; }"
+}
+
+max_of() { cat "$LIMITS/$1/max_value" 2>/dev/null; }
+edit_limits() {
+    local now pick a b c; now=$(get "$1" limits)
+    limit_label() { [[ $1 == custom ]] && echo "Type my own…" || limits_label "$1"; }
+    pick=$(pick_value "sustained / boost / peak" "$now" limit_label auto "25 35 45" "35 45 55" "45 55 70" "60 70 85" "75 85 100" "95 100 115" custom)
+    if [[ $pick == custom ]]; then
+        [[ $now == auto ]] && now="45 55 70"
+        pick=$(ask "watts" -filter "$now" -mesg "Sustained, boost and peak, up to $(max_of ppt_pl1_spl) / $(max_of ppt_pl2_sppt) / $(max_of ppt_pl3_fppt)")
+        read -r a b c <<< "${pick//[^0-9]/ }"; pick="${a:-} ${b:-} ${c:-}"
+        [[ -n $a ]] || return
+    fi
+    [[ -n $pick ]] && change "$1" limits "$pick"
+}
+
+live_curve() { # live_curve <1|2>: the curve the driver holds now, as temp:percent
+    local h i out=""
+    for h in "$HWMON"/*/; do
+        [[ $(cat "$h/name" 2>/dev/null) == asus_custom_fan_curve ]] || continue
+        for i in {1..8}; do out+="$(cat "$h/pwm$1_auto_point${i}_temp"):$(( $(cat "$h/pwm$1_auto_point${i}_pwm") * 100 / 255 )) "; done
+    done
+    echo "${out% }"
+}
+curve_ok() { "$THEME_DIR/system/laptop-power" check <<< "$(printf 'mode=quiet\nboost=on\nepp=auto\nlimits=auto\nfan_cpu=%s\nfan_gpu=auto\n' "$1")" 2>/dev/null; }
+edit_points() { # edit_points <name> <fan_cpu|fan_gpu> <1|2>
+    local points i t p text
+    points=$(get "$1" "$2")
+    if [[ $points == auto ]]; then points=$(live_curve "$3"); curve_ok "$points" || points=$QUIETER; fi
+    point_rows() { local n=0 x; for x in $points; do emit "$n" "$(printf '%3d°C   %3d%%' "${x%:*}" "${x#*:}")"; n=$(( n + 1 )); done; }
+    while :; do
+        i=$(choose "fan curve" point_rows "${submenu[@]}" -mesg "Pick a point to change it. Escape goes back." -theme-str 'listview { lines: 8; }')
+        [[ -n $i ]] || return
+        read -ra p <<< "$points"
+        text=$(ask "°C and fan %" -filter "${p[$i]/:/ }") || continue
+        read -r t text _ <<< "${text//[^0-9]/ }"
+        [[ -n $t && -n $text ]] || continue
+        p[$i]="$t:$text"
+        change "$1" "$2" "${p[*]}" && points="${p[*]}"
+    done
+}
+edit_fan() { # edit_fan <name> <fan_cpu|fan_gpu> <1|2>
+    local now pick; now=$(get "$1" "$2")
+    fan_choice() { [[ $1 == points ]] && echo "Edit the curve…" || fan_label "$1"; }
+    pick=$(pick_value "fan" "$now" fan_choice auto "$QUIETER" "$MIDDLE" "$COOLER" "$FULL" points)
+    case $pick in "") return ;; points) edit_points "$@" ;; *) change "$1" "$2" "$pick" ;; esac
+}
+
+new_name() { # asks for a free preset name
+    local name
+    name=$(ask "preset name" "$@") || return 1
+    read -r name <<< "$name"
+    [[ -n $name ]] || return 1
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9\ _-]{0,23}$ ]] || { say "Use letters, numbers, spaces and dashes, up to 24"; return 1; }
+    ! is_fixed "$name" && [[ ! -e $MINE/$name ]] || { say "$name already exists"; return 1; }
+    echo "$name"
+}
+edit() { # edit <name>: one of your own presets
+    local name=$1 pick new
+    [[ $(current) == "$name" ]] || apply "$name" || return
+    edit_rows() {
+        emit mode    "Base mode      $(mode_label "$(get "$name" mode)")"
+        emit boost   "CPU boost      $([[ $(get "$name" boost) == on ]] && echo On || echo Off)"
+        emit epp     "CPU style      $(style_label "$(get "$name" epp)")"
+        emit speed   "CPU top speed  $(speed_label "$(get "$name" speed)")"
+        emit limits  "Power limits   $(limits_label "$(get "$name" limits)")"
+        emit fan_cpu "CPU fan        $(fan_label "$(get "$name" fan_cpu)")"
+        emit fan_gpu "GPU fan        $(fan_label "$(get "$name" fan_gpu)")"
+        emit refresh  "Screen         $(refresh_label "$(get "$name" refresh)")"
+        emit keyboard "Keyboard light $(keyboard_label "$(get "$name" keyboard)")"
+        emit rename  "Rename"
+        emit delete  "Delete"
+    }
+    refresh_label()  { [[ $1 == low ]] && echo "Lowest refresh rate" || echo "Leave as it is"; }
+    keyboard_label() { [[ $1 == off ]] && echo "Off" || echo "Leave as it is"; }
+    onoff() { [[ $1 == on ]] && echo On || echo Off; }
+    while :; do
+        case $(choose "${name,,}" edit_rows "${submenu[@]}" -theme-str 'listview { lines: 11; }') in
+            mode)    pick=$(pick_value "base mode" "$(get "$name" mode)" mode_label quiet balanced performance); [[ -n $pick ]] && change "$name" mode "$pick" ;;
+            boost)   pick=$(pick_value "cpu boost" "$(get "$name" boost)" onoff on off); [[ -n $pick ]] && change "$name" boost "$pick" ;;
+            epp)     pick=$(pick_value "cpu style" "$(get "$name" epp)" style_label auto performance balance_performance balance_power power); [[ -n $pick ]] && change "$name" epp "$pick" ;;
+            speed)   pick=$(pick_value "cpu top speed" "$(get "$name" speed)" speed_label auto 4500 4000 3500 3000 2500 2000 1500); [[ -n $pick ]] && change "$name" speed "$pick" ;;
+            limits)  edit_limits "$name" ;;
+            fan_cpu) edit_fan "$name" fan_cpu 1 ;;
+            fan_gpu) edit_fan "$name" fan_gpu 2 ;;
+            refresh)  pick=$(pick_value "screen" "$(get "$name" refresh)" refresh_label keep low); [[ -n $pick ]] && change "$name" refresh "$pick" ;;
+            keyboard) pick=$(pick_value "keyboard light" "$(get "$name" keyboard)" keyboard_label keep off); [[ -n $pick ]] && change "$name" keyboard "$pick" ;;
+            rename)  new=$(new_name -filter "$name") && mv "$MINE/$name" "$MINE/$new" && name=$new && echo "$name" > "$ACTIVE" ;;
+            delete)
+                sure_rows() { emit no "Keep it"; emit yes "Delete $name"; }
+                [[ $(choose "delete?" sure_rows "${submenu[@]}" -theme-str 'listview { lines: 2; }') == yes ]] || continue
+                rm -f "$MINE/$name"; apply Balanced; return ;;
+            *) return ;;
+        esac
+    done
+}
+create() { # create: copy of the current preset
+    local from name; from=$(current)
+    name=$(new_name -mesg "Starts as a copy of $from") || return
+    mkdir -p "$MINE"; cp "$(file_of "$from")" "$MINE/$name"
+    edit "$name"
+}
+
+preset_rows() {
+    local n now; now=$(current)
+    for n in "${FIXED[@]}"; do emit "use:$n" "$n$(mark "$n" "$now")"; done
+    while IFS= read -r n; do emit "use:$n" "$n$(mark "$n" "$now")"; done < <(own)
+    is_fixed "$now" || emit edit "Edit $now…"
+    emit new "New preset from $now…"
+}
+menu() {
+    local pick
+    [[ -x $HELPER ]] || { say "Run $THEME_DIR/bin/laptop-power-install once to set this up"; return; }
+    pick=$(choose "power preset" preset_rows "$@" -theme-str 'listview { lines: 8; }')
+    case $pick in
+        use:*) apply "${pick#use:}" ;;
+        edit)  edit "$(current)" ;;
+        new)   create ;;
+    esac
+}
+
+case ${1:-menu} in
+    menu)    menu "${@:2}" ;;
+    current) current ;;
+    label)   label ;;
+    apply)   apply "${2:-}" ;;
+    *) sed -n '2s/^# //p' "$0" >&2; exit 1 ;;
+esac

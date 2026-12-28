@@ -1,0 +1,152 @@
+#!/bin/bash
+# usage: laptop-power check|apply|restore
+# Installed to /usr/local/lib and run as root. Takes a preset on stdin, trusts nothing in it.
+#   check    only validates (needs no root)
+#   apply    validates, applies and saves it as the active preset
+#   restore  applies the saved preset again (boot, resume, plugging in or out)
+# exit code: 1 = refused, nothing changed; 2 = applied, but some settings failed
+set -u
+export PATH=/usr/bin LC_ALL=C
+SAVED=/var/lib/laptop-power/active
+PROFILE=/sys/firmware/acpi/platform_profile
+LIMITS=/sys/class/firmware-attributes/asus-armoury/attributes
+CPUFREQ=/sys/devices/system/cpu/cpufreq
+HWMON=/sys/class/hwmon
+SUPPLY=/sys/class/power_supply
+
+fail() { echo "$1" >&2; exit 1; }
+
+check_curve() { # check_curve <fan> "temp:percent ..." (8 points)
+    [[ $2 == auto ]] && return
+    [[ $2 =~ ^([0-9]{1,3}:[0-9]{1,3}\ ){7}[0-9]{1,3}:[0-9]{1,3}$ ]] || fail "$1 fan: a curve needs 8 points like 60:40"
+    awk -v fan="$1" -v curve="$2" '
+        function at(x,  i) { # fan percent at temperature x
+            if (x <= t[1]) return p[1]
+            for (i = 2; i <= 8; i++) if (x <= t[i]) return p[i-1] + (p[i] - p[i-1]) * (x - t[i-1]) / (t[i] - t[i-1])
+            return p[8]
+        }
+        function bad(why) { print fan " fan: " why > "/dev/stderr"; exit 1 }
+        BEGIN {
+            split(curve, c, " ")
+            for (i = 1; i <= 8; i++) { split(c[i], v, ":"); t[i] = v[1] + 0; p[i] = v[2] + 0
+                if (t[i] < 20 || t[i] > 100) bad("temperatures must be 20 to 100")
+                if (p[i] > 100) bad("speed cannot be above 100%")
+                if (i > 1 && t[i] <= t[i-1]) bad("each point must be hotter than the one before")
+                if (i > 1 && p[i] <  p[i-1]) bad("speed cannot drop as it gets hotter") }
+            # the least cooling the firmware of the FA401EA itself allows, higher of its two fans
+            n = split("70:24 80:29 90:52 100:78", least, " ")
+            for (i = 1; i <= n; i++) { split(least[i], v, ":")
+                if (at(v[1] + 0) < v[2]) bad("needs at least " v[2] "% at " v[1] " degrees") }
+        }' || exit 1
+}
+
+read_preset() {
+    local key value n=0
+    mode="" boost="" epp="" limits="" fan_cpu="" fan_gpu="" speed=auto
+    while IFS='=' read -r key value; do
+        (( ++n <= 20 )) || fail "preset is too long"
+        case $key in
+            mode)    [[ $value =~ ^(quiet|balanced|performance)$ ]] || fail "unknown mode"; mode=$value ;;
+            boost)   [[ $value =~ ^(on|off)$ ]] || fail "boost must be on or off"; boost=$value ;;
+            epp)     [[ $value =~ ^(auto|performance|balance_performance|balance_power|power)$ ]] || fail "unknown CPU style"; epp=$value ;;
+            limits)
+                [[ $value == auto || $value =~ ^[1-9][0-9]{1,2}\ [1-9][0-9]{1,2}\ [1-9][0-9]{1,2}$ ]] || fail "limits need three numbers, like 45 55 70"
+                limits=$value
+                if [[ $value != auto ]]; then
+                    set -- $value
+                    (( $1 <= $2 && $2 <= $3 )) || fail "limits must go up: sustained, boost, peak"
+                fi ;;
+            speed)   [[ $value == auto || $value =~ ^[1-5][0-9]{3}$ ]] || fail "top speed must be 1000 to 5999 MHz"; speed=$value ;;
+            fan_cpu) check_curve CPU "$value"; fan_cpu=$value ;;
+            fan_gpu) check_curve GPU "$value"; fan_gpu=$value ;;
+            "") ;;
+            *) fail "unknown setting in preset" ;;
+        esac
+    done
+    [[ $mode && $boost && $epp && $limits && $fan_cpu && $fan_gpu ]] || fail "preset is incomplete"
+}
+
+put() { { echo "$2" > "$1"; } 2>/dev/null || { echo "could not set ${1##*/}" >&2; status=2; }; }
+
+on_ac() {
+    local s
+    for s in "$SUPPLY"/*/; do
+        [[ $(cat "$s/type" 2>/dev/null) == Mains && $(cat "$s/online" 2>/dev/null) == 1 ]] && return 0
+    done
+    return 1
+}
+
+apply_fans() {
+    local dir="" h n i point curve t p
+    for h in "$HWMON"/*/; do [[ $(cat "$h/name" 2>/dev/null) == asus_custom_fan_curve ]] && dir=$h; done
+    if [[ -z $dir ]]; then [[ $fan_cpu$fan_gpu == autoauto ]] || { echo "fan curves are not supported here" >&2; status=2; }; return; fi
+    # 3 = back to the ASUS curve of the current mode. It resets both fans, so do it for both first.
+    for n in 1 2; do [[ -e $dir/pwm${n}_enable ]] && put "$dir/pwm${n}_enable" 3; done
+    for n in 1 2; do
+        (( n == 1 )) && curve=$fan_cpu || curve=$fan_gpu
+        [[ $curve != auto && -e $dir/pwm${n}_enable ]] || continue
+        i=0
+        for point in $curve; do
+            i=$(( i + 1 )); t=$(( 10#${point%:*} )); p=$(( 10#${point#*:} ))
+            put "$dir/pwm${n}_auto_point${i}_temp" "$t"
+            put "$dir/pwm${n}_auto_point${i}_pwm" $(( (p * 255 + 99) / 100 ))
+        done
+        put "$dir/pwm${n}_enable" 1
+    done
+}
+
+apply_limits() {
+    local name want min max
+    [[ $limits != auto ]] || return   # setting the mode already put the ASUS limits back
+    sleep 1                           # the firmware needs a moment after a mode change
+    set -- $limits
+    for name in ppt_pl1_spl ppt_pl2_sppt ppt_pl3_fppt; do
+        want=$1; shift
+        # the allowed range differs between charger and battery; none means it cannot be set right now
+        min=$(cat "$LIMITS/$name/min_value" 2>/dev/null); max=$(cat "$LIMITS/$name/max_value" 2>/dev/null)
+        [[ $min =~ ^[0-9]+$ && $max =~ ^[0-9]+$ ]] || continue
+        (( want < min )) && want=$min
+        (( want > max )) && want=$max
+        put "$LIMITS/$name/current_value" "$want"
+    done
+}
+
+apply_cpu() {
+    local policy style=$epp top
+    if [[ $style == auto ]]; then on_ac && style=balance_performance || style=balance_power; fi
+    for policy in "$CPUFREQ"/policy*/; do
+        put "$policy/scaling_governor" powersave   # with amd-pstate this means: follow the preference below
+        [[ -e $policy/boost ]] && put "$policy/boost" "$([[ $boost == on ]] && echo 1 || echo 0)"
+        if [[ $mode == quiet ]]; then put "$policy/scaling_min_freq" "$(cat "$policy/cpuinfo_min_freq")"
+        elif [[ -e $policy/amd_pstate_lowest_nonlinear_freq ]]; then put "$policy/scaling_min_freq" "$(cat "$policy/amd_pstate_lowest_nonlinear_freq")"; fi
+        top=$(cat "$policy/cpuinfo_max_freq")
+        [[ $speed != auto ]] && (( speed * 1000 < top )) && top=$(( speed * 1000 ))
+        put "$policy/scaling_max_freq" "$top"
+        put "$policy/energy_performance_preference" "$style"
+    done
+}
+
+apply_all() {
+    status=0
+    put "$PROFILE" "$mode"   # first: the firmware resets fans and limits here
+    apply_fans
+    apply_limits
+    apply_cpu
+}
+
+case ${1:-} in
+    check) read_preset ;;
+    apply)
+        read_preset
+        exec 9>"${SAVED%/*}/lock"; flock -w 10 9 || fail "busy, try again"
+        printf '%s=%s\n' mode "$mode" boost "$boost" epp "$epp" limits "$limits" fan_cpu "$fan_cpu" fan_gpu "$fan_gpu" speed "$speed" > "$SAVED.new"
+        mv "$SAVED.new" "$SAVED"
+        apply_all; exit $status ;;
+    restore)
+        [[ -f $SAVED ]] || exit 0
+        read_preset < "$SAVED"
+        exec 9>"${SAVED%/*}/lock"; flock -w 10 9 || fail "busy"
+        for _ in {1..20}; do [[ -e $PROFILE ]] && break; sleep 0.5; done   # the driver can load late at boot
+        apply_all; exit $status ;;
+    *) fail "usage: laptop-power check|apply|restore" ;;
+esac

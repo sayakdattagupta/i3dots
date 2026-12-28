@@ -35,12 +35,20 @@ optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), xss-lock, d
 ### bar
 - `BAR_MODULES` in theme.conf sets what is shown on the right and in which order (`cpu` and `filesystem` are also available)
 - click the wi-fi name to switch, join or forget networks
-- click the bluetooth symbol to connect, pair or forget devices
+- click the bluetooth symbol to connect, pair or forget devices, connected ones show their battery if they report it
 
 ### laptop menu
-- click the battery, press `alt+shift+p` or the armoury crate key: power mode, refresh rate, night light, keyboard light and charge limit
-- `alt+shift+n` opens the night light directly, `NIGHT_START` and `NIGHT_END` in theme.conf set the hours for auto
-- needs `power-profiles-daemon` (enable its service) for power modes and `redshift` for the night light
+- click the battery, press `alt+shift+p` or the armoury crate key: power preset, refresh rate, night light, keyboard light and charge limit
+- `alt+shift+n` opens the night light directly, its warmth slider previews live and also sets how warm auto gets, `NIGHT_START` and `NIGHT_END` in theme.conf set the hours for auto
+- needs `redshift` for the night light
+
+### power presets (asus laptops)
+- run `~/.config/theme/bin/laptop-power-install` once (needs sudo). it replaces `power-profiles-daemon`, which would overwrite the settings
+- battery saver, quiet, balanced and performance are fixed, pick `new preset` to make your own copy and edit it
+- a preset sets the asus mode, cpu boost, cpu style (energy preference), cpu top speed, three watt limits and both fan curves. battery saver also drops the refresh rate and turns the keyboard light off, and puts both back afterwards
+- limits stay within what the firmware allows, and fan curves below the firmware minimum (24% at 70 degrees, 29% at 80, 52% at 90, 78% at 100) are refused
+- of the three watt limits the middle one matters most: under a long full load the laptop settles there
+- your presets are plain files in `~/.config/laptop-presets`
 
 ### battery charge limit
 - run `~/.config/theme/bin/charge-limit-install` once (needs sudo), it restores the limit at every boot

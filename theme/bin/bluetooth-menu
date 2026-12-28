@@ -22,14 +22,26 @@ watch() { # prints a new icon whenever the adapter or a device changes state
     done
 }
 
+battery() { # battery <address>: "  97%" with a matching icon, or nothing if the device does not say
+    local level icon=$ic_bat_full
+    level=$(bt info "$1" | sed -n 's/.*Battery Percentage:.*(\([0-9]*\)).*/\1/p')
+    [[ -n $level ]] || return
+    if   (( level < 15 )); then icon=$ic_bat_0
+    elif (( level < 40 )); then icon=$ic_bat_1
+    elif (( level < 65 )); then icon=$ic_bat_2
+    elif (( level < 90 )); then icon=$ic_bat_3; fi
+    echo "   $icon  $level%"
+}
+
 declare -A seen
 list_devices() { # list_devices <note> [filter]
-    local mac name
+    local mac name charge
     while read -r mac name; do
         # devices that have not sent a name yet are listed by address; skip them
         [[ -n $name && ${name//-/:} != "$mac" && -z ${seen[$mac]:-} ]] || continue
         seen[$mac]=1
-        emit "$mac $name" "$ic_bt  $name$1"
+        [[ ${2:-} == Connected ]] && charge=$(battery "$mac") || charge=""
+        emit "$mac $name" "$ic_bt  $name$1$charge"
     done < <(devices "${@:2}")
 }
 main_rows() {

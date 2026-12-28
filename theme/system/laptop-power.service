@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply the active laptop power preset
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/laptop-power restore
+
+[Install]
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

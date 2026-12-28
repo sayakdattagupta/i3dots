@@ -1,0 +1,9 @@
+mode=balanced
+boost=on
+epp=auto
+limits=55 65 80
+fan_cpu=45:0 52:10 60:20 67:30 74:42 82:56 90:72 97:90
+fan_gpu=45:0 52:10 60:20 67:30 74:42 82:56 90:72 97:90
+refresh=keep
+keyboard=keep
+speed=auto

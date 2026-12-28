@@ -1,0 +1,9 @@
+mode=performance
+boost=on
+epp=performance
+limits=75 85 110
+fan_cpu=40:10 50:22 60:35 68:50 75:62 82:75 88:88 94:100
+fan_gpu=40:10 50:22 60:35 68:50 75:62 82:75 88:88 94:100
+refresh=keep
+keyboard=keep
+speed=auto

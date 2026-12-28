@@ -1,0 +1,2 @@
+# limits and CPU preference depend on the power source, so apply the preset again when it changes
+ACTION=="change", SUBSYSTEM=="power_supply", ATTR{type}=="Mains", RUN+="/usr/bin/systemctl --no-block restart laptop-power.service"

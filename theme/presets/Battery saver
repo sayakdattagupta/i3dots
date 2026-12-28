@@ -1,0 +1,9 @@
+mode=quiet
+boost=off
+epp=power
+limits=15 35 35
+fan_cpu=50:0 57:8 62:15 68:23 75:28 82:38 90:54 98:80
+fan_gpu=50:0 57:8 62:15 68:23 75:28 82:38 90:54 98:80
+refresh=low
+keyboard=off
+speed=2400
