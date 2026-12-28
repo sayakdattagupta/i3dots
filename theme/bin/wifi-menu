@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# usage: wifi-menu [menu | saved | on | off | up <name> | down <name> | forget <name> | join <name> [hidden]]
+#   join reads the password from stdin. wifi-popup uses everything but menu, which is the fallback without tk
 THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 title="Wi-Fi"
 source "$THEME_DIR/lib/menu.sh"
@@ -45,7 +47,7 @@ more_rows() {
 saved_rows() { local uuid ssid; while IFS=$'\t' read -r uuid ssid; do emit "$uuid" "$ssid"; done < <(saved); }
 
 forget() { # forget <uuid> <name>
-    nmcli connection delete uuid "$1" >/dev/null 2>&1 && say "Forgot $2" || say "Could not forget $2"
+    if nmcli connection delete uuid "$1" >/dev/null 2>&1; then say "Forgot $2"; else say "Could not forget $2"; return 1; fi
 }
 
 join() { # join <name> [nmcli args]: a network that is not saved yet
@@ -57,7 +59,16 @@ join() { # join <name> [nmcli args]: a network that is not saved yet
         new=$(uuid_of "$ssid")
         [[ -n $new ]] && nmcli connection delete uuid "$new" >/dev/null 2>&1
         say "Could not connect to $ssid. Check the password and try again."
+        return 1
     fi
+}
+
+up() { # up <uuid> <name>
+    say "Connecting to $2…"
+    if nmcli connection up uuid "$1" >/dev/null 2>&1; then say "Connected to $2"; else say "Could not connect to $2"; return 1; fi
+}
+down() { # down <uuid> <name>
+    if nmcli connection down uuid "$1" >/dev/null 2>&1; then say "Disconnected from $2"; else say "Could not disconnect from $2"; return 1; fi
 }
 
 pick_network() { # pick_network <in use> <security> <name>
@@ -65,12 +76,11 @@ pick_network() { # pick_network <in use> <security> <name>
     uuid=$(uuid_of "$ssid")
     if [[ $used == "*" ]]; then
         case $(choose "$ssid" connected_rows "${submenu[@]}" -theme-str 'listview { lines: 2; }') in
-            down)   nmcli connection down uuid "$uuid" >/dev/null 2>&1 && say "Disconnected from $ssid" ;;
+            down)   down "$uuid" "$ssid" ;;
             forget) forget "$uuid" "$ssid" ;;
         esac
     elif [[ -n $uuid ]]; then
-        say "Connecting to $ssid…"
-        nmcli connection up uuid "$uuid" >/dev/null 2>&1 && say "Connected to $ssid" || say "Could not connect to $ssid"
+        up "$uuid" "$ssid"
     elif [[ $security == *802.1X* ]]; then
         say "$ssid needs a username. Add it in the connection editor."
         nm-connection-editor --create --type=802-11-wireless
@@ -96,17 +106,33 @@ more() {
     esac
 }
 
-if [[ $(nmcli radio wifi) != enabled ]]; then
-    [[ $(choose "wi-fi" off_rows -theme-str 'listview { lines: 1; }') == on ]] || exit 0
-    nmcli radio wifi on && say "Wi-Fi on"
-    exit
-fi
+menu() {
+    if [[ $(nmcli radio wifi) != enabled ]]; then
+        [[ $(choose "wi-fi" off_rows -theme-str 'listview { lines: 1; }') == on ]] || return
+        nmcli radio wifi on && say "Wi-Fi on"
+        return
+    fi
 
-active=()
-nmcli -t -f IN-USE device wifi list --rescan no 2>/dev/null | grep -q '^\*' && active=(-a 1)
-key=$(choose "wi-fi" main_rows "${active[@]}" \
-    -theme-str 'listview { lines: 10; } entry { placeholder: "Scanning, more may appear…"; }')
-case $key in
-    more)  more ;;
-    net:*) IFS=: read -r _ used security ssid <<< "$key"; pick_network "$used" "$security" "$ssid" ;;
+    local active=() key used security ssid
+    nmcli -t -f IN-USE device wifi list --rescan no 2>/dev/null | grep -q '^\*' && active=(-a 1)
+    key=$(choose "wi-fi" main_rows "${active[@]}" \
+        -theme-str 'listview { lines: 10; } entry { placeholder: "Scanning, more may appear…"; }')
+    case $key in
+        more)  more ;;
+        net:*) IFS=: read -r _ used security ssid <<< "$key"; pick_network "$used" "$security" "$ssid" ;;
+    esac
+}
+
+case ${1:-menu} in
+    menu)  menu ;;
+    saved) saved | cut -f2 ;;
+    on)    nmcli radio wifi on && say "Wi-Fi on" ;;
+    off)   nmcli radio wifi off && say "Wi-Fi off" ;;
+    up|down|forget)
+        uuid=$(uuid_of "${2:-}"); [[ -n $uuid ]] || { say "${2:-} is not a saved network"; exit 1; }
+        "$1" "$uuid" "$2" ;;
+    join)
+        IFS= read -r pass
+        join "$2" ${pass:+password "$pass"} ${3:+hidden yes} ;;
+    *) sed -n '2,3s/^# //p' "$0" >&2; exit 1 ;;
 esac

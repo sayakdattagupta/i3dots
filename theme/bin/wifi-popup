@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Wi-Fi popup for the bar. wifi-menu does the actual work."""
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
+sys.dont_write_bytecode = True
+try:
+    from popup import ListPopup, T, only_one, output, px
+except ImportError:
+    os.execv(os.path.join(HERE, "wifi-menu"), ["wifi-menu"])
+
+
+class WifiPopup(ListPopup):
+    def __init__(self):
+        self.order, self.scanning, self.saved = [], False, set()
+        super().__init__("wifi-popup", "Wi-Fi", "wifi-menu", width=460)
+        self.scan()
+
+    def scan(self):
+        self.scanning = True
+
+        def finished(_):
+            self.scanning = False
+            self.reload()
+            if not self.typing:
+                self.build()
+            self.after(20000, self.scan)
+        self.task(lambda: output("nmcli", "device", "wifi", "list", "--rescan", "yes", timeout=20), finished)
+
+    def load(self):
+        if output("nmcli", "radio", "wifi").strip() != "enabled":
+            return False, []
+        saved = set(output(self.backend, "saved").splitlines())
+        found = {}
+        listing = output("nmcli", "-t", "-e", "no", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list", "--rescan", "no")
+        for line in listing.splitlines():
+            used, signal, security, name = (line.split(":", 3) + [""] * 4)[:4]
+            if not name or not signal.isdigit():
+                continue
+            strength = 1 + (int(signal) >= 25) + (int(signal) >= 50) + (int(signal) >= 75)
+            old = found.get(name)
+            if old is None or used == "*" or (strength > old["strength"] and not old["used"]):
+                found[name] = {"name": name, "used": used == "*", "strength": strength, "signal": int(signal),
+                               "security": "" if security == "--" else security, "saved": name in saved}
+        # keep everyone's place, so nothing jumps away under the pointer
+        strongest = sorted(found.values(), key=lambda n: -n["signal"])
+        self.order = [n for n in self.order if n in found] + [n["name"] for n in strongest if n["name"] not in self.order]
+        for network in found.values():
+            del network["signal"]   # changes all the time and is not shown
+        return True, sorted((found[n] for n in self.order), key=lambda n: not n["used"])
+
+    def hint(self):
+        return "Looking for networks…" if self.scanning else ("" if self.data else "No networks found")
+
+    def rows(self):
+        rows = []
+        for n in self.data or []:
+            name = n["name"]
+            right = "connected" if n["used"] else "saved" if n["saved"] else "" if n["security"] else "open"
+            rows.append(dict(key=name, icon=T[f"ic_wifi_{n['strength']}"], text=name, right=right, chosen=n["used"],
+                             click=lambda n=n: self.pick(n),
+                             more=(lambda box, n=n: self.known(box, n)) if n["saved"] or n["used"] else
+                                  (lambda box, n=n: self.password(box, n)) if self.opened == name else None))
+        if self.opened == "+hidden":
+            rows.insert(0, dict(key="+hidden", icon=T["ic_wifi_1"], text="Hidden network", more=self.hidden))
+        return rows
+
+    def pick(self, n):
+        if n["used"]:
+            self.open(n["name"])
+        elif n["saved"]:
+            self.act(n["name"], f"Connecting to {n['name']}…", "up", n["name"])
+        elif "802.1X" in n["security"]:
+            self.failed, self.status = False, f"{n['name']} needs a username. Add it in the connection editor."
+            subprocess.Popen(["nm-connection-editor", "--create", "--type=802-11-wireless"], start_new_session=True)
+            self.close()
+        elif n["security"]:
+            self.open(n["name"])
+        else:
+            self.act(n["name"], f"Connecting to {n['name']}…", "join", n["name"])
+
+    def known(self, box, n):
+        name = n["name"]
+        if n["used"]:
+            self.choice(box, "Disconnect", lambda: self.act(name, f"Disconnecting from {name}…", "down", name))
+        else:
+            self.choice(box, "Connect", lambda: self.pick(n))
+        self.choice(box, "Forget", lambda: self.act(name, f"Forgetting {name}…", "forget", name))
+
+    def password(self, box, n):
+        self.ask_password(box, lambda text: self.act(n["name"], f"Connecting to {n['name']}…", "join", n["name"], stdin=text), True)
+
+    def ask_password(self, box, send, needed, focus=True):
+        self.label(box, "Password" if needed else "Password, empty if open", "fg_dim", anchor="w").pack(fill="x")
+        entry = self.field(box, hidden=True)
+
+        def go(event=None):
+            if entry.get() or not needed:
+                send(entry.get())
+        entry.bind("<Return>", go)
+        self.choice(box, "Connect", go)
+        show = lambda: entry.configure(show="" if entry.cget("show") else "•")
+        self.choice(box, "Show", show)
+        if focus:
+            entry.focus_set()
+        return entry
+
+    def hidden(self, box):
+        self.label(box, "Name", "fg_dim", anchor="w").pack(fill="x")
+        name = self.field(box)
+
+        def send(text):
+            if name.get():
+                self.act("+hidden", f"Connecting to {name.get()}…", "join", name.get(), "hidden", stdin=text)
+        password = self.ask_password(box, send, False, focus=False)
+        name.bind("<Return>", lambda e: password.focus_set())
+        name.focus_set()
+
+    def links(self):
+        return [("Hidden network…", lambda: self.open("+hidden")), ("Edit connections", self.editor)]
+
+    def editor(self):
+        subprocess.Popen(["nm-connection-editor"], start_new_session=True)
+        self.close()
+
+
+lock = only_one("wifi-popup")
+popup = WifiPopup()
+popup.show()
+popup.mainloop()

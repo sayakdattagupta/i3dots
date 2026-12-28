@@ -17,7 +17,7 @@ brightnessctl<br>
 libnotify<br>
 ttf-jetbrains-mono-nerd (on arch)
 
-optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), redshift (night light), xorg-xset + xss-lock (sleep settings), xorg-xinput (touchpad and mouse speed in the menu), libpulse (volume keys), dex, nm-applet, pavucontrol, xorg-xsetroot, neovim + xclip, sddm, fastfetch
+optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), tk (sound, wi-fi and bluetooth menus), redshift (night light), xorg-xset + xss-lock (sleep settings), xorg-xinput (touchpad and mouse speed in the menu), libpulse (volume keys and sound menu), dex, nm-applet, pavucontrol (mixer), xorg-xsetroot, neovim + xclip, sddm, fastfetch
 
 ### instructions
 - install all dependencies and clone this repository
@@ -36,8 +36,10 @@ optional: networkmanager (wi-fi menu), bluez-utils (bluetooth menu), redshift (n
 
 ### bar
 - `BAR_MODULES` in theme.conf sets what is shown on the right and in which order (`cpu`, `memory` and `filesystem` are also available)
-- click the wi-fi name to switch, join or forget networks
+- click the volume for the sound menu: volume, microphone and app sliders, output and input devices, mute. middle click mutes, right click opens the mixer, scrolling changes the volume
+- click the wi-fi name to switch, join or forget networks (`···` next to a saved one)
 - click the bluetooth symbol to connect, pair or forget devices, connected ones show their battery if they report it
+- these three are small windows made with `tk`. without it the wi-fi and bluetooth menus use rofi and the volume opens the mixer
 
 ### laptop menu
 - the top shows cpu, memory, storage, fans, power use and battery

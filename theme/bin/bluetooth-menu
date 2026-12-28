@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# usage: bluetooth-menu [menu | watch <colour when off>]
+# usage: bluetooth-menu [menu | watch <colour when off> | on | off | toggle <address> <name> | forget <address> <name>]
+#   toggle connects, disconnects or pairs. bluetooth-popup uses the last four, menu is the fallback without tk
 THEME_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 title="Bluetooth"
 source "$THEME_DIR/lib/menu.sh"
@@ -62,7 +63,7 @@ paired_rows() { list_devices "" Paired; }
 connect() { # connect <address> <name>
     say "Connecting to $2…"
     wait=20 bt connect "$1" >/dev/null
-    connected "$1" && say "Connected to $2" || say "Could not connect to $2. Is it on and in range?"
+    if connected "$1"; then say "Connected to $2"; else say "Could not connect to $2. Is it on and in range?"; return 1; fi
 }
 # until_seen <seconds> <pattern>: reads the bluetoothctl session until the pattern shows up in $out
 until_seen() {
@@ -114,42 +115,56 @@ pair() { # pair <address> <name>
             *)        hint="Put it in pairing mode and try again." ;;
         esac
         say "Could not pair with $2. $hint${reason:+ ($reason)}"
-        return
+        return 1
     fi
     bt trust "$1" >/dev/null   # lets it reconnect by itself
     connect "$1" "$2"
+}
+
+power_on() {
+    rfkill unblock bluetooth 2>/dev/null
+    bt power on >/dev/null; if powered; then say "Bluetooth on"; else say "Could not turn Bluetooth on"; return 1; fi
+}
+power_off() { bt power off >/dev/null; say "Bluetooth off"; }
+forget() { # forget <address> <name>
+    bt remove "$1" >/dev/null; if paired "$1"; then say "Could not forget $2"; return 1; else say "Forgot $2"; fi
+}
+toggle() { # toggle <address> <name>
+    exec 9>"${XDG_RUNTIME_DIR:-/tmp}/bluetooth-menu.lock"
+    flock -n 9 || { say "Still busy with the last device, one moment"; return 1; }
+    if connected "$1"; then
+        bt disconnect "$1" >/dev/null; if connected "$1"; then say "Could not disconnect $2"; return 1; else say "Disconnected from $2"; fi
+    elif paired "$1"; then connect "$1" "$2"
+    else pair "$1" "$2"; fi
 }
 
 menu() {
     local key mac name
     if ! powered; then
         [[ $(choose "bluetooth" off_rows -theme-str 'listview { lines: 1; }') == on ]] || return
-        rfkill unblock bluetooth 2>/dev/null
-        bt power on >/dev/null; powered && say "Bluetooth on" || say "Could not turn Bluetooth on"
+        power_on
         return
     fi
     key=$(choose "bluetooth" main_rows -theme-str 'entry { placeholder: "Scanning, more may appear…"; }')
     [[ $key == more ]] && key=$(choose "bluetooth" more_rows "${submenu[@]}" -theme-str 'listview { lines: 2; }')
     case $key in
         "")  return ;;
-        off) bt power off >/dev/null; say "Bluetooth off"; return ;;
+        off) power_off; return ;;
         forget)
             read -r mac name <<< "$(choose "forget" paired_rows "${submenu[@]}")"
             [[ -n $mac ]] || return
-            bt remove "$mac" >/dev/null; paired "$mac" && say "Could not forget $name" || say "Forgot $name"
+            forget "$mac" "$name"
             return ;;
     esac
     read -r mac name <<< "$key"
-    exec 9>"${XDG_RUNTIME_DIR:-/tmp}/bluetooth-menu.lock"
-    flock -n 9 || { say "Still busy with the last device, one moment"; return; }
-    if connected "$mac"; then
-        bt disconnect "$mac" >/dev/null; say "Disconnected from $name"
-    elif paired "$mac"; then connect "$mac" "$name"
-    else pair "$mac" "$name"; fi
+    toggle "$mac" "$name"
 }
 
 case ${1:-menu} in
     menu)  menu ;;
     watch) watch "${2:-#888888}" ;;
-    *) sed -n '2s/^# //p' "$0" >&2; exit 1 ;;
+    on)    power_on ;;
+    off)   power_off ;;
+    toggle|forget) "$1" "$2" "$3" ;;
+    *) sed -n '2,3s/^# //p' "$0" >&2; exit 1 ;;
 esac

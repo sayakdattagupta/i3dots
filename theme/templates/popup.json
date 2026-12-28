@@ -1,0 +1,13 @@
+{
+    "bg": "{{bg}}", "bg_alt": "{{bg_alt}}", "surface": "{{surface}}", "overlay": "{{overlay}}",
+    "fg": "{{fg}}", "fg_dim": "{{fg_dim}}", "muted": "{{muted}}",
+    "accent": "{{accent}}", "on_accent": "{{on_accent}}", "urgent": "{{urgent}}",
+    "font": "{{font}}", "font_size": {{font_size}}, "dpi": {{dpi}}, "scale": {{scale}},
+    "border": {{border_px}}, "radius": {{radius_px}},
+    "bar_bottom": {{bar_bottom}}, "bar_size": {{bar_size_px}},
+    "ic_vol": "{{ic_vol}}", "ic_vol_low": "{{ic_vol_low}}", "ic_mute": "{{ic_mute}}",
+    "ic_wifi_1": "{{ic_wifi_1}}", "ic_wifi_2": "{{ic_wifi_2}}", "ic_wifi_3": "{{ic_wifi_3}}", "ic_wifi_4": "{{ic_wifi_4}}",
+    "ic_bat_0": "{{ic_bat_0}}", "ic_bat_1": "{{ic_bat_1}}", "ic_bat_2": "{{ic_bat_2}}", "ic_bat_3": "{{ic_bat_3}}", "ic_bat_full": "{{ic_bat_full}}",
+    "ic_bt": "{{ic_bt}}",
+    "ic_mic": "{{ic_mic}}", "ic_mic_off": "{{ic_mic_off}}"
+}

@@ -5,7 +5,11 @@ source "$THEME_DIR/icons/$icons.sh"
 keys=$(mktemp); trap 'rm -f "$keys"' EXIT
 
 # A new message replaces the previous one from the same menu.
-say() { notify-send -a theme -h "string:x-dunst-stack-tag:$title" "$title" "$1"; }
+# While a popup is open it shows the message itself, a notification would cover it.
+say() {
+    if [[ -n ${POPUP_PID:-} ]] && kill -0 "$POPUP_PID" 2>/dev/null; then echo "$1"; return; fi
+    notify-send -a theme -h "string:x-dunst-stack-tag:$title" "$title" "$1"
+}
 
 # For a menu opened from another one: the click that opened it is released outside the
 # new, smaller window, which rofi would take as a click to close it.

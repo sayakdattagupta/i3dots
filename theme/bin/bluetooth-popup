@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Bluetooth popup for the bar. bluetooth-menu does the actual work."""
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
+sys.dont_write_bytecode = True
+try:
+    from popup import ListPopup, T, only_one, output
+except ImportError:
+    os.execv(os.path.join(HERE, "bluetooth-menu"), ["bluetooth-menu"])
+
+
+def devices(*which):
+    found = {}
+    for line in output("bluetoothctl", "devices", *which).splitlines():
+        match = re.match(r"Device (\S+) (.+)", line)
+        if match:
+            found[match[1]] = match[2]
+    return found
+
+
+def battery(address):
+    match = re.search(r"Battery Percentage:.*\((\d+)\)", output("bluetoothctl", "info", address))
+    if not match:
+        return ""
+    level = int(match[1])
+    icon = "0" if level < 15 else "1" if level < 40 else "2" if level < 65 else "3" if level < 90 else "full"
+    return f"{T['ic_bat_' + icon]}  {level}%"
+
+
+class BluetoothPopup(ListPopup):
+    EVERY = 2000
+
+    def __init__(self):
+        self.finder, self.order = None, []
+        super().__init__("bluetooth-popup", "Bluetooth", "bluetooth-menu")
+
+    def load(self):
+        if "Powered: yes" not in output("bluetoothctl", "show"):
+            return False, []
+        everything, paired, connected = devices(), devices("Paired"), devices("Connected")
+        # nameless devices are listed by address, skip them
+        shown = {a: n for a, n in everything.items() if a in paired or n.replace("-", ":") != a}
+        self.order = [a for a in self.order if a in shown] + [a for a in shown if a not in self.order]
+        place = lambda a: 0 if a in connected else 1 if a in paired else 2
+        return True, [{"address": a, "name": shown[a], "state": place(a), "battery": battery(a) if a in connected else ""}
+                      for a in sorted(self.order, key=place)]
+
+    def loaded(self, result):
+        super().loaded(result)
+        self.search(bool(self.on) and self.busy is None)
+
+    def search(self, wanted):
+        """Looks for new devices while the window is open, but not while pairing."""
+        running = self.finder is not None and self.finder.poll() is None
+        if wanted and not running:
+            self.finder = subprocess.Popen(["bluetoothctl", "--timeout", "120", "scan", "on"], stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif running and not wanted:
+            self.finder.terminate()
+            self.finder.wait()
+
+    def act(self, *args, **kw):
+        self.search(False)
+        super().act(*args, **kw)
+
+    def hint(self):
+        return "Looking for devices…"
+
+    def rows(self):
+        return [dict(key=d["address"], icon=T["ic_bt"], text=d["name"], chosen=d["state"] == 0,
+                     right=d["battery"] or ("connected", "", "new")[d["state"]], click=lambda d=d: self.pick(d),
+                     more=(lambda box, d=d: self.known(box, d)) if d["state"] < 2 else None) for d in self.data or []]
+
+    def pick(self, d):
+        text = ("Disconnecting", "Connecting to", "Pairing with")[d["state"]]
+        self.act(d["address"], f"{text} {d['name']}…", "toggle", d["address"], d["name"])
+
+    def known(self, box, d):
+        self.choice(box, "Connect" if d["state"] else "Disconnect", lambda: self.pick(d))
+        self.choice(box, "Forget", lambda: self.act(d["address"], f"Forgetting {d['name']}…", "forget", d["address"], d["name"]))
+
+    def links(self):
+        return []
+
+    def close(self):
+        self.search(False)
+        super().close()
+
+
+lock = only_one("bluetooth-popup")
+popup = BluetoothPopup()
+popup.show()
+popup.mainloop()

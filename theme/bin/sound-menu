@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Sound popup for the bar: volume, microphone, devices and apps."""
+import fcntl
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+sys.dont_write_bytecode = True
+try:
+    from popup import Popup, Slider, T, px, tk
+except ImportError:
+    subprocess.run(["notify-send", "-a", "theme", "Sound", "The sound menu needs the tk package. Opening the mixer instead."])
+    os.execvp("pavucontrol", ["pavucontrol"])
+
+
+def pactl(*args):
+    return subprocess.run(["pactl", *args], capture_output=True, text=True).stdout
+
+
+def listing(kind):
+    try:
+        return json.loads(pactl("-f", "json", "list", kind))
+    except ValueError:
+        return []
+
+
+def volume(item):
+    values = [int(v["value_percent"].strip().rstrip("%")) for v in item.get("volume", {}).values()]
+    return max(values, default=0)
+
+
+def usable(item):
+    """False for sockets with nothing plugged in."""
+    port = next((p for p in item.get("ports", []) if p["name"] == item.get("active_port")), None)
+    return not port or port.get("availability") != "not available"
+
+
+class Line:
+    """Mute button, slider and percentage for one device or app."""
+
+    def __init__(self, menu, kind, icons):
+        self.menu, self.kind, self.icons = menu, kind, icons
+        self.target, self.muted = None, False
+        self.waiting, self.running = None, None
+        row = tk.Frame(menu.body, bg=T["bg"])
+        row.pack(fill="x", pady=(px(4), px(4)))
+        icon_w = max(menu.font.measure(i) for i in icons) + px(16)
+        box = tk.Frame(row, bg=T["bg"], width=icon_w, height=px(26))
+        box.pack_propagate(False)
+        box.pack(side="left")
+        self.icon = menu.button(box, icons[0], self.toggle)
+        self.icon.pack(fill="both", expand=True)
+        percent_w = menu.font.measure("100%") + px(10)
+        self.percent = menu.label(row, "", "fg_dim", anchor="e")
+        self.percent.pack(side="right")
+        self.slider = Slider(row, menu.inner - icon_w - percent_w - px(8), self.set)
+        self.slider.pack(side="left", padx=(px(8), 0))
+
+    def show(self, item, target):
+        self.target, self.muted = target, item["mute"]
+        if self.waiting is None and not self.slider.dragging:
+            self.slider.show(volume(item), self.muted)
+            self.text(volume(item))
+
+    def text(self, value):
+        self.icon.configure(text=self.icons[-1] if self.muted else self.icons[0 if value >= 50 else 1],
+                            fg=T["urgent"] if self.muted else T["accent"])
+        self.percent.configure(text=f"{value}%")
+
+    def set(self, value):
+        if self.muted:
+            self.toggle()
+        self.text(value)
+        self.waiting = value
+        self.send()
+
+    def send(self):
+        """One pactl at a time, always with the newest value, so dragging stays smooth."""
+        if self.running and self.running.poll() is None:
+            self.menu.after(10, self.send)
+        elif self.waiting is not None:
+            self.running = subprocess.Popen(["pactl", f"set-{self.kind}-volume", self.target, f"{self.waiting}%"])
+            self.waiting = None
+            self.menu.after(10, self.send)
+
+    def toggle(self):
+        self.muted = not self.muted
+        pactl(f"set-{self.kind}-mute", self.target, "1" if self.muted else "0")
+        self.slider.dim = self.muted
+        self.slider.draw()
+        self.text(self.slider.value)
+
+
+class SoundMenu(Popup):
+    def __init__(self):
+        super().__init__("sound-menu", 300)
+        self.layout, self.lines, self.due = None, {}, None
+        self.watch = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        os.set_blocking(self.watch.stdout.fileno(), False)
+        self.createfilehandler(self.watch.stdout, tk.READABLE, self.changed)
+        for key, amount in (("Left", -5), ("Right", 5), ("Down", -5), ("Up", 5)):
+            self.bind_all(f"<{key}>", lambda e, a=amount: self.nudge(a))
+        self.bind_all("m", lambda e: "sink" in self.lines and self.lines["sink"].toggle())
+        self.refresh()
+
+    def nudge(self, amount):
+        if "sink" in self.lines:
+            self.lines["sink"].slider.nudge(amount)
+
+    def changed(self, stream, mask):
+        data = stream.read()
+        if data == b"":
+            self.deletefilehandler(stream)
+        elif self.due is None:   # many events come at once, answer them together
+            self.due = self.after(60, self.refresh)
+
+    def refresh(self):
+        self.due = None
+        sinks, sources = listing("sinks"), listing("sources")
+        apps = [a for a in listing("sink-inputs") if a["properties"].get("application.name")]
+        sources = [s for s in sources if s["properties"].get("device.class") != "monitor"]
+        now = {"sink": pactl("get-default-sink").strip(), "source": pactl("get-default-source").strip()}
+        devices = {kind: [d for d in found if usable(d) or d["name"] == now[kind]]
+                   for kind, found in (("sink", sinks), ("source", sources))}
+        layout = (now, {k: [(d["name"], d["description"]) for d in v] for k, v in devices.items()},
+                  [(a["index"], a["properties"]["application.name"]) for a in apps])
+        if layout != self.layout:
+            if any(line.slider.dragging for line in self.lines.values()):
+                self.due = self.after(200, self.refresh)   # do not pull the slider away
+                return
+            self.layout = layout
+            self.build(now, devices, apps)
+        for kind in devices:
+            for d in devices[kind]:
+                if d["name"] == now[kind] and kind in self.lines:
+                    self.lines[kind].show(d, d["name"])
+        for a in apps:
+            self.lines[a["index"]].show(a, str(a["index"]))
+
+    def build(self, now, devices, apps):
+        for child in self.body.winfo_children()[1:]:
+            child.destroy()
+        self.lines = {}
+        speaker, mic = [T["ic_vol"], T["ic_vol_low"], T["ic_mute"]], [T["ic_mic"], T["ic_mic"], T["ic_mic_off"]]
+        for kind, title, icons in (("sink", "Output", speaker), ("source", "Microphone", mic)):
+            if not devices[kind]:
+                continue
+            self.heading(title)
+            if any(d["name"] == now[kind] for d in devices[kind]):
+                self.lines[kind] = Line(self, kind, icons)
+            for d in devices[kind]:
+                self.device(kind, d, d["name"] == now[kind])
+        if apps:
+            self.heading("Apps")
+        for a in apps:
+            self.label(self.body, self.fit(a["properties"]["application.name"], self.inner), anchor="w").pack(fill="x", pady=(px(4), 0))
+            self.lines[a["index"]] = Line(self, "sink-input", speaker)
+        self.button(self.body, "Open mixer", self.mixer, "fg_dim", anchor="w").pack(fill="x", pady=(px(12), 0), ipady=px(3))
+        self.place_window()
+
+    def heading(self, text):
+        first = len(self.body.winfo_children()) == 1
+        self.label(self.body, text, "fg_dim", anchor="w").pack(fill="x", pady=(0 if first else px(14), px(2)))
+
+    def device(self, kind, device, chosen):
+        name = device["description"].removeprefix("Built-in Audio ")
+        text = ("● " if chosen else "○ ") + name[:1].upper() + name[1:]
+        self.button(self.body, self.fit(text, self.inner), lambda: self.choose(kind, device["name"]),
+                    "accent" if chosen else "fg", anchor="w").pack(fill="x", ipady=px(3))
+
+    def choose(self, kind, name):
+        pactl(f"set-default-{kind}", name)
+        self.refresh()
+
+    def mixer(self):
+        subprocess.Popen(["pavucontrol"], start_new_session=True)
+        self.close()
+
+    def close(self):
+        for line in self.lines.values():   # the last bit of a drag may still be waiting
+            if line.waiting is not None:
+                pactl(f"set-{line.kind}-volume", line.target, f"{line.waiting}%")
+                line.waiting = None
+        self.watch.terminate()
+        super().close()
+
+
+lock = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "sound-menu.lock"), "w")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit()   # already open
+menu = SoundMenu()
+menu.show()
+menu.mainloop()

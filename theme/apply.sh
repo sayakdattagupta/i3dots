@@ -68,6 +68,7 @@ if [[ $BAR_POSITION == bottom ]]; then
 else
     bar_bottom=false; bar_border_top=0; bar_border_bottom=$bar_rule_px
 fi
+bar_size_px=$(( bar_height_px + bar_rule_px ))
 bar_bg="#$(alpha "$BAR_OPACITY")${bg_alt#\#}"
 
 font_y=$(px 2)
@@ -189,7 +190,7 @@ vars=(root scale dpi mod terminal font font_size font_size_rofi
       color11 color12 color13 color14 color15
       border border_px radius radius_px radius_small_px picom_exec gaps_inner_px gaps_outer_px smart_gaps
       float_max_w float_max_h dialog_w dialog_h vbox_exec
-      bar_bg bar_height_px bar_bottom bar_border_top bar_border_bottom bar_pad_px
+      bar_bg bar_size_px bar_height_px bar_bottom bar_border_top bar_border_bottom bar_pad_px
       mod_gap_px icon_gap_px line_px bar_fonts modules_right battery adapter battery_full_at
       ws_focused ws_unfocused ws_urgent ws_focused_fg ws_focused_bg ws_focused_ul ws_pad_px
       clock_format clock_format_alt ic_clock_sp ic_rofi_drun ic_rofi_run ic_rofi_window
@@ -221,6 +222,7 @@ render gtk3-settings.ini    gtk-3.0/settings.ini
 render gtk3-settings.ini    gtk-4.0/settings.ini
 render nvim-colors.lua      nvim/colors/palette.lua
 render fastfetch.jsonc      fastfetch/config.jsonc
+render popup.json           popup/theme.json
 render sddm-Main.qml        sddm/Main.qml
 render sddm-theme.conf      sddm/theme.conf
 render sddm-metadata.desktop sddm/metadata.desktop

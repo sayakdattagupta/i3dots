@@ -5,7 +5,7 @@ DEST="$HOME/.config"
 BACKUP="$DEST/theme-backup-$(date +%Y%m%d-%H%M%S)"
 
 mkdir -p "$BACKUP"
-for p in i3 polybar dunst picom alacritty rofi walls theme x11 gtk-3.0/settings.ini gtk-4.0/settings.ini nvim fastfetch; do
+for p in i3 polybar dunst picom alacritty rofi walls theme x11 gtk-3.0/settings.ini gtk-4.0/settings.ini nvim fastfetch popup; do
     if [[ -e $DEST/$p ]]; then
         mkdir -p "$BACKUP/$(dirname "$p")"
         cp -a "$DEST/$p" "$BACKUP/$p"
